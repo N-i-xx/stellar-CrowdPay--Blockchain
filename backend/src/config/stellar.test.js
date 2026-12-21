@@ -46,3 +46,39 @@ test('unset or invalid JSON behaves as before', () => {
   assert.deepEqual(buildExtraAssets(undefined), {});
   assert.throws(() => buildExtraAssets('{not json'), /must be valid JSON object/);
 });
+
+// getConfiguredAsset (issue #532)
+const { getConfiguredAsset } = require('./stellar');
+
+test('getConfiguredAsset returns USDC config', () => {
+  const asset = getConfiguredAsset('USDC');
+  assert.equal(asset.type, 'credit_alphanum4');
+  assert.ok(typeof asset.issuer === 'string' && asset.issuer.length > 0);
+});
+
+test('getConfiguredAsset returns XLM config', () => {
+  const asset = getConfiguredAsset('XLM');
+  assert.equal(asset.type, 'native');
+});
+
+test('getConfiguredAsset throws a descriptive error for unknown assets', () => {
+  assert.throws(
+    () => getConfiguredAsset('UNKNOWN'),
+    /Unsupported Stellar asset "UNKNOWN"/
+  );
+  assert.throws(
+    () => getConfiguredAsset('UNKNOWN'),
+    /Configured assets:/
+  );
+});
+
+test('getConfiguredAsset error mentions how to add new assets', () => {
+  let err;
+  try {
+    getConfiguredAsset('FAKECOIN');
+  } catch (e) {
+    err = e;
+  }
+  assert.ok(err, 'should throw');
+  assert.match(err.message, /STELLAR_EXTRA_ASSETS/);
+});

@@ -9,6 +9,9 @@ const REQUIRED = [
   'STELLAR_HORIZON_URL',
   'USDC_ISSUER',
 ];
+
+/** Exhaustive list of accepted STELLAR_NETWORK values. */
+const STELLAR_NETWORKS = ['testnet', 'mainnet'];
 const STORAGE_VARS = ['STORAGE_BUCKET', 'STORAGE_ENDPOINT'];
 
 // Log-level parsing lives in logger.js so startup validation and the logger
@@ -62,6 +65,15 @@ function validateEnv() {
     const list = missing.map((k) => `  - ${k}`).join('\n');
     process.stderr.write(
       `\n[crowdpay] Cannot start: missing required environment variables:\n${list}\n\nSet them in your .env file.\n\n`
+    );
+    process.exit(1);
+  }
+
+  const network = process.env.STELLAR_NETWORK;
+  if (!STELLAR_NETWORKS.includes(network)) {
+    process.stderr.write(
+      `\n[crowdpay] Cannot start: invalid STELLAR_NETWORK "${network}".\n` +
+      `  Accepted values: ${STELLAR_NETWORKS.join(', ')}\n\n`
     );
     process.exit(1);
   }
@@ -129,6 +141,7 @@ function validateEnv() {
 module.exports = {
   validateEnv,
   REQUIRED,
+  STELLAR_NETWORKS,
   DEV_ONLY_VALUES,
   LOG_LEVELS,
   DEFAULT_LOG_LEVEL,
