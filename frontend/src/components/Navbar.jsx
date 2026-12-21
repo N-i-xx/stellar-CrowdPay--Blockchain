@@ -27,7 +27,11 @@ export default function Navbar() {
     }
 
     let intervalId = null;
-    const fetchNotifs = () => api.getNotifications().then(setNotifications).catch(() => {});
+    const fetchNotifs = () =>
+      api
+        .getNotifications()
+        .then(setNotifications)
+        .catch(() => {});
 
     const startPolling = () => {
       if (intervalId !== null) return;
@@ -101,12 +105,16 @@ export default function Navbar() {
   }
 
   function handleMarkRead(id) {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n))
+    );
   }
 
   async function handleMarkAllRead() {
     await api.markAllNotificationsRead().catch(() => {});
-    setNotifications((prev) => prev.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
+    setNotifications((prev) =>
+      prev.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() }))
+    );
   }
 
   return (
