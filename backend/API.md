@@ -153,7 +153,7 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 | `GET` | `/api/campaigns` | Public | List/search with filters. Paginate with `limit` + `cursor` (`next_cursor` from the previous page) for `sort=newest` / `most_funded`; `offset` still works but is slower on deep pages |
 | `POST` | `/api/campaigns` | User | Creator/admin; requires verified email (and KYC when enforced) |
 | `GET` | `/api/campaigns/mine` | User | Campaigns the user created |
-| `GET` | `/api/campaigns/categories` | Public | |
+| `GET` | `/api/campaigns/categories` | Public | Active-campaign count per category; see details below |
 | `GET` | `/api/campaigns/featured` | Public | |
 | `GET` | `/api/campaigns/:id` | Public | |
 | `PATCH` | `/api/campaigns/:id` | User | Campaign creator only; title, description, deadline |
@@ -341,6 +341,31 @@ KYC provider callback. Updates the matched user to `verified` or `rejected` from
 Email provider bounce and complaint events (SendGrid, Mailgun). Suppresses the recipient email address from future non-essential delivery attempts.
 
 **Authentication:** Requires the shared secret passed exclusively via the `X-Email-Webhook-Token` request header (matching `EMAIL_WEBHOOK_SECRET`). Query parameter tokens are rejected to prevent secret leakage in logs.
+
+### `GET /api/campaigns/categories`
+
+Returns `[{ "category": "technology", "count": 12 }, ...]`: one row per
+category that has at least one visible campaign (not deleted, not `draft` or
+`failed`), sorted by count and then by name. The response is cached for 5
+minutes. Categories with no campaigns are omitted.
+
+The allowed values are defined once, in `VALID_CATEGORIES`
+(`backend/src/middleware/validation.js`): `technology`, `community`, `arts`,
+`education`, `environment`, `health`, `business`, `open_source`, `other`.
+The following must list exactly the same keys, and
+`backend/src/utils/categories.consistency.test.js` fails if they drift:
+
+- the `campaigns.category` CHECK constraint (in `schema.sql` and in
+  migration `20260602_campaign_categories.sql`);
+- the frontend `CATEGORY_KEYS` (`frontend/src/lib/categories.js`);
+- the `categories.*` labels in each frontend locale.
+
+`POST /api/campaigns` and `GET /api/campaigns?category=` reject any other
+value with a 422.
+
+To add a category, update `VALID_CATEGORIES`, add a migration that replaces
+the CHECK constraint, update `schema.sql` and `CATEGORY_KEYS`, and add a
+label to every locale.
 
 ### `POST /api/campaigns`
 
