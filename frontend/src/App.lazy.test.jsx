@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 // #573: heavy pages must stay out of the main bundle. A static import of any
 // of them in App.jsx would pull its code back into the entry chunk.
 const LAZY_PAGES = ['CreateCampaign', 'AdminDashboard', 'Developer', 'Dashboard', 'Profile'];
-const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+// Vitest runs from frontend/.
+const app = readFileSync('src/App.jsx', 'utf8');
 
 describe('route-level code splitting (#573)', () => {
   it.each(LAZY_PAGES)('%s is lazy-loaded, not statically imported', (page) => {
