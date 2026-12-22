@@ -20,9 +20,15 @@ import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { DialogProvider } from './context/DialogContext';
+import { applyHeadTags, canonicalUrl } from './lib/seo';
 
 export default function App() {
   const location = useLocation();
+  // #571: one canonical URL per route; campaign pages refine their tags.
+  React.useEffect(() => {
+    applyHeadTags({ canonical: canonicalUrl(location.pathname, location.search) });
+  }, [location.pathname, location.search]);
+
   const hideNavbar =
     location.pathname.startsWith('/widget/') || location.pathname.startsWith('/embed/');
 
@@ -47,7 +53,10 @@ export default function App() {
               <Route path="/developer" element={<Developer />} />
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/profile" element={<Profile />} />
-              <Route path="/my-contributions" element={<Navigate to="/dashboard?tab=contributions" replace />} />
+              <Route
+                path="/my-contributions"
+                element={<Navigate to="/dashboard?tab=contributions" replace />}
+              />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </ToastProvider>
