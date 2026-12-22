@@ -8,6 +8,7 @@
  * Kept separate from validation.js, which imports the Stellar service.
  */
 const { body, param, validationResult } = require('express-validator');
+const { sendErrorResponse } = require('./errorHandler');
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -145,14 +146,26 @@ const campaignUpdateDeleteValidation = [uuidParam('id'), uuidParam('updateId')];
 
 /**
  * Like validateRequest, but with the status each endpoint documents:
- * { error: <first message>, errors: [...] }.
+ * { error: { code, message, fields }, errors: [...] }.
  */
 function validateRequestWithStatus(status) {
   return function validate(req, res, next) {
     const result = validationResult(req);
     if (result.isEmpty()) return next();
     const errors = result.array();
-    return res.status(status).json({ error: errors[0].msg, errors });
+    const fields = {};
+    for (const error of errors) {
+      const name = error.path || error.param;
+      if (name && !(name in fields)) fields[name] = error.msg;
+    }
+    return sendErrorResponse(
+      res,
+      status,
+      errors[0].msg,
+      fields,
+      'VALIDATION_ERROR',
+      { errors },
+    );
   };
 }
 

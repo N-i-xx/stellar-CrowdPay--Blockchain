@@ -32,10 +32,7 @@ function createDisputeCreateLimiter({
     legacyHeaders: false,
     skip,
     handler: (req, res, _next, options) =>
-      res.status(options.statusCode).json({
-        error: `Too many disputes raised; you can raise at most ${max} per hour.`,
-        code: 'TOO_MANY_REQUESTS',
-      }),
+      sendErrorResponse(res, options.statusCode, `Too many disputes raised; you can raise at most ${max} per hour.`),
   });
 }
 
@@ -150,7 +147,14 @@ router.post(
     [campaign.id, req.user.userId]
   );
   if (openRows.length) {
-    return res.status(409).json({ error: OPEN_DISPUTE_CONFLICT, dispute_id: openRows[0].id });
+    return sendErrorResponse(
+      res,
+      409,
+      OPEN_DISPUTE_CONFLICT,
+      undefined,
+      undefined,
+      { dispute_id: openRows[0].id },
+    );
   }
 
   const client = await db.connect();
@@ -169,7 +173,7 @@ router.post(
       if (err.code === '23505') {
         // Lost a race with a concurrent request from the same contributor.
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: OPEN_DISPUTE_CONFLICT });
+        return sendErrorResponse(res, 409, OPEN_DISPUTE_CONFLICT);
       }
       throw err;
     }

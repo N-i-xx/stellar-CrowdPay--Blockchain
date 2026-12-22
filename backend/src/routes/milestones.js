@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { Keypair } = require('@stellar/stellar-sdk');
 const db = require('../config/database');
 const { findVisibleCampaign } = require('../utils/campaignVisibility');
+const { sendErrorResponse } = require('../middleware/errorHandler');
 const logger = require('../config/logger');
 const { requireAuth } = require('../middleware/auth');
 const { idempotency } = require('../middleware/idempotency');
@@ -25,7 +26,6 @@ const {
   parseAmountToStroops,
   formatStroops,
 } = require('../utils/amounts');
-const { sendErrorResponse } = require('../middleware/errorHandler');
 
 function canPerformPlatformSignature(userId) {
   if (!process.env.PLATFORM_APPROVER_USER_ID) return false;
@@ -124,7 +124,7 @@ async function setCampaignStatusFromMilestoneProgress(client, campaignId) {
  */
 router.get('/campaign/:campaignId', async (req, res) => {
   if (!(await findVisibleCampaign(db, req.params.campaignId))) {
-    return res.status(404).json({ error: 'Campaign not found' });
+    return sendErrorResponse(res, 404, 'Campaign not found');
   }
   const { rows } = await db.query(
     `SELECT m.*, 
