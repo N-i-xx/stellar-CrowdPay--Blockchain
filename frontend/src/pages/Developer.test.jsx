@@ -329,4 +329,36 @@ describe('Developer', () => {
 
     expect(await screen.findByText('Invalid URL')).toBeInTheDocument();
   });
+
+  it('shows a warning alert when a high-privilege API key scope is selected', async () => {
+    mockInitialData();
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Developer />
+      </MemoryRouter>
+    );
+    await screen.findByText('Backend');
+
+    await user.click(screen.getByRole('checkbox', { name: 'full' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/withdrawals\/full scopes/i);
+  });
+
+  it('allows dismissing a newly revealed API key after saving it', async () => {
+    mockInitialData();
+    api.createApiKey.mockResolvedValue({ api_key: 'cpk_once_secret_value' });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Developer />
+      </MemoryRouter>
+    );
+    await screen.findByText('Backend');
+
+    await user.click(screen.getByRole('button', { name: /create key/i }));
+    expect(await screen.findByText('cpk_once_secret_value')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /i've saved this/i }));
+    expect(screen.queryByText('cpk_once_secret_value')).not.toBeInTheDocument();
+  });
 });
