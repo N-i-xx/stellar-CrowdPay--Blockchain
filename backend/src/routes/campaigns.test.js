@@ -108,13 +108,13 @@ test('GET /api/campaigns/:id/embed preserves UUIDs and returns live widget data'
   assert.equal(response.status, 200);
   assert.deepEqual(queryParams, ['11111111-1111-1111-1111-111111111111']);
   assert.equal(response.body.progress_percentage, 25);
-  assert.equal(response.body.contributor_count, 2);
+  assert.equal(response.body.backer_count, 2);
 });
 
 test('GET /api/campaigns/:id/analytics returns documented public analytics', async () => {
   const app = buildApp({
     queryImpl: async (text) => {
-      if (text.includes('SELECT id FROM campaigns')) return { rows: [{ id: 'camp-1' }] };
+      if (text.includes('SELECT creator_id FROM campaigns')) return { rows: [{ creator_id: 'platform-1' }] };
       if (text.includes('DATE(created_at)')) return { rows: [{ day: '2026-09-24', contribution_count: '1', total_amount: '5', asset: 'XLM' }] };
       if (text.includes('COALESCE(source_asset')) return { rows: [{ paid_with: 'XLM', count: '1', total_sent: '5' }] };
       if (text.includes('SUM(amount) AS total')) return { rows: [{ sender_public_key: 'G...', total: '5', times: '1' }] };
@@ -124,12 +124,92 @@ test('GET /api/campaigns/:id/analytics returns documented public analytics', asy
     insertWithdrawalPendingSignaturesImpl: async () => 'tx-row',
   });
 
-  const response = await request(app).get('/api/campaigns/camp-1/analytics');
+  const response = await request(app).get('/api/campaigns/11111111-1111-1111-1111-111111111111/analytics');
 
   assert.equal(response.status, 200);
   assert.equal(response.body.dailyTotals.length, 1);
   assert.equal(response.body.assetBreakdown[0].paid_with, 'XLM');
   assert.equal(response.body.topContributors[0].times, '1');
+});
+
+test('PATCH /api/campaigns rejects an invalid deadline before querying the database', async () => {
+  let queryCount = 0;
+  const app = buildApp({
+    queryImpl: async () => {
+      queryCount += 1;
+      return { rows: [] };
+    },
+    buildWithdrawalTransactionImpl: async () => '',
+    insertWithdrawalPendingSignaturesImpl: async () => 'tx-row',
+  });
+
+  const response = await request(app)
+    .patch('/api/campaigns/11111111-1111-1111-1111-111111111111')
+    .send({ deadline: 'not-a-date' });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+  assert.equal(queryCount, 0);
+});
+
+test('PATCH /api/campaigns rejects a past deadline before querying the database', async () => {
+  let queryCount = 0;
+  const app = buildApp({
+    queryImpl: async () => {
+      queryCount += 1;
+      return { rows: [] };
+    },
+    buildWithdrawalTransactionImpl: async () => '',
+    insertWithdrawalPendingSignaturesImpl: async () => 'tx-row',
+  });
+
+  const response = await request(app)
+    .patch('/api/campaigns/11111111-1111-1111-1111-111111111111')
+    .send({ deadline: '2000-01-01' });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+  assert.equal(queryCount, 0);
+});
+
+test('PATCH /api/campaigns rejects an empty title before querying the database', async () => {
+  let queryCount = 0;
+  const app = buildApp({
+    queryImpl: async () => {
+      queryCount += 1;
+      return { rows: [] };
+    },
+    buildWithdrawalTransactionImpl: async () => '',
+    insertWithdrawalPendingSignaturesImpl: async () => 'tx-row',
+  });
+
+  const response = await request(app)
+    .patch('/api/campaigns/11111111-1111-1111-1111-111111111111')
+    .send({ title: '   ' });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+  assert.equal(queryCount, 0);
+});
+
+test('PATCH /api/campaigns rejects fields outside the update allowlist before querying the database', async () => {
+  let queryCount = 0;
+  const app = buildApp({
+    queryImpl: async () => {
+      queryCount += 1;
+      return { rows: [] };
+    },
+    buildWithdrawalTransactionImpl: async () => '',
+    insertWithdrawalPendingSignaturesImpl: async () => 'tx-row',
+  });
+
+  const response = await request(app)
+    .patch('/api/campaigns/11111111-1111-1111-1111-111111111111')
+    .send({ status: 'completed' });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+  assert.equal(queryCount, 0);
 });
 
 test('POST /api/campaigns/cron/fail-expired returns failed and funded campaigns', async () => {

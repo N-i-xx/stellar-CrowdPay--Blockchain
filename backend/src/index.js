@@ -150,6 +150,7 @@ Sentry.init({
 });
 
 const path = require('path');
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -166,8 +167,10 @@ const { assertNoLegacyPlaintextUserWalletSecrets } = require('./services/walletS
 const db = require('./config/database');
 const swaggerUi = require('swagger-ui-express');
 const swaggerJsdoc = require('swagger-jsdoc');
+const { completeOpenApiCoverage } = require('./utils/openApiCoverage');
 const rateLimit = require('express-rate-limit');
 const { jsonBody } = require('./middleware/bodyLimits');
+const { registerUuidParamValidation } = require('./middleware/uuidParams');
 
 const app = express();
 
@@ -269,9 +272,8 @@ app.use('/api', originCheck);
 // Cookie-authenticated writes must carry an allowlisted Origin/Referer (#553).
 app.use('/api', cookieOriginCheck);
 
-// Swagger is the single source of truth for the API surface. The spec is
-// assembled from the JSDoc annotations in the route files so that the docs
-// served at /api/docs cannot drift from the implemented routes.
+// Route annotations provide endpoint details; the API table fills in any
+// missing operations so every live path remains discoverable in Swagger.
 const openApiSpec = swaggerJsdoc({
   definition: {
     openapi: '3.0.0',
@@ -286,11 +288,20 @@ const openApiSpec = swaggerJsdoc({
           scheme: 'bearer',
           bearerFormat: 'JWT',
         },
+        emailWebhookToken: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'X-Email-Webhook-Token',
+        },
       },
     },
   },
   apis: ['./src/routes/*.js'],
 });
+completeOpenApiCoverage(
+  openApiSpec,
+  fs.readFileSync(path.join(__dirname, '..', 'API.md'), 'utf8')
+);
 
 // Docs are gated: enabled only when ENABLE_API_DOCS is explicitly truthy, or
 // (when the flag is unset) only outside production. This keeps the public
@@ -315,21 +326,21 @@ if (isApiDocsEnabled()) {
 // mounted before the route handlers so oversized payloads consistently 413.
 const textBody = jsonBody({ limit: '10kb' });
 
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/users', require('./routes/users'));
-app.use('/api/campaigns', textBody, require('./routes/campaignUpdates'));
-app.use('/api/campaigns', require('./routes/campaigns'));
-app.use('/api/anchor', require('./routes/anchor'));
-app.use('/api/contributions', require('./routes/contributions'));
-app.use('/api/withdrawals', require('./routes/withdrawals'));
-app.use('/api/stellar/transactions', require('./routes/stellarTransactions'));
-app.use('/api/admin', textBody, require('./routes/admin'));
-app.use('/api/api-keys', require('./routes/apiKeys'));
-app.use('/api/webhooks', textBody, require('./routes/webhooks'));
-app.use('/api/milestones', require('./routes/milestones'));
-app.use('/api', require('./routes/disputes'));
-app.use('/api/notifications', require('./routes/notifications'));
-app.use('/api', require('./routes/seo'));
+app.use('/api/auth', registerUuidParamValidation(require('./routes/auth')));
+app.use('/api/users', registerUuidParamValidation(require('./routes/users')));
+app.use('/api/campaigns', textBody, registerUuidParamValidation(require('./routes/campaignUpdates')));
+app.use('/api/campaigns', registerUuidParamValidation(require('./routes/campaigns')));
+app.use('/api/anchor', registerUuidParamValidation(require('./routes/anchor')));
+app.use('/api/contributions', registerUuidParamValidation(require('./routes/contributions')));
+app.use('/api/withdrawals', registerUuidParamValidation(require('./routes/withdrawals')));
+app.use('/api/stellar/transactions', registerUuidParamValidation(require('./routes/stellarTransactions')));
+app.use('/api/admin', textBody, registerUuidParamValidation(require('./routes/admin')));
+app.use('/api/api-keys', registerUuidParamValidation(require('./routes/apiKeys')));
+app.use('/api/webhooks', textBody, registerUuidParamValidation(require('./routes/webhooks')));
+app.use('/api/milestones', registerUuidParamValidation(require('./routes/milestones')));
+app.use('/api', registerUuidParamValidation(require('./routes/disputes')));
+app.use('/api/notifications', registerUuidParamValidation(require('./routes/notifications')));
+app.use('/api', registerUuidParamValidation(require('./routes/seo')));
 
 app.get('/health', async (_, res) => {
   try {
@@ -340,7 +351,7 @@ app.get('/health', async (_, res) => {
   }
 });
 // Public platform config and landing-page stats (GET /api/config, /api/stats).
-app.use('/api', require('./routes/publicInfo'));
+app.use('/api', registerUuidParamValidation(require('./routes/publicInfo')));
 
 app.get('/health/ledger', async (_req, res) => {
   try {

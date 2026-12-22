@@ -2,10 +2,30 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const swaggerJsdoc = require('swagger-jsdoc');
+const { completeOpenApiCoverage } = require('../utils/openApiCoverage');
 
 const SRC = path.join(__dirname, '..');
 const indexSource = fs.readFileSync(path.join(SRC, 'index.js'), 'utf8');
 const apiDoc = fs.readFileSync(path.join(SRC, '..', 'API.md'), 'utf8');
+const openApiSpec = swaggerJsdoc({
+  definition: {
+    openapi: '3.0.0',
+    info: { title: 'CrowdPay API', version: '1.0.0' },
+    components: {
+      securitySchemes: {
+        bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        emailWebhookToken: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'X-Email-Webhook-Token',
+        },
+      },
+    },
+  },
+  apis: [path.join(SRC, 'routes', '*.js')],
+});
+completeOpenApiCoverage(openApiSpec, apiDoc);
 
 const HTTP_METHODS = 'GET|POST|PUT|PATCH|DELETE';
 
@@ -17,7 +37,7 @@ function joinPath(mount, routePath) {
 function implementedRoutes() {
   const routes = new Set();
 
-  const mountRe = /app\.use\(\s*['"]([^'"]+)['"]\s*,\s*require\(\s*['"]\.\/routes\/([^'"]+)['"]\s*\)\s*\)/g;
+  const mountRe = /app\.use\(\s*['"]([^'"]+)['"]\s*,\s*(?:textBody\s*,\s*)?registerUuidParamValidation\(\s*require\(\s*['"]\.\/routes\/([^'"]+)['"]\s*\)\s*\)\s*\)/g;
   for (const [, mount, file] of indexSource.matchAll(mountRe)) {
     const router = require(path.join(__dirname, file));
     for (const layer of router.stack) {
@@ -52,7 +72,7 @@ function documentedHeadingRoutes() {
 function shadowedRoutes() {
   const seen = new Set();
   const dupes = [];
-  const mountRe = /app\.use\(\s*['"]([^'"]+)['"]\s*,\s*require\(\s*['"]\.\/routes\/([^'"]+)['"]\s*\)\s*\)/g;
+  const mountRe = /app\.use\(\s*['"]([^'"]+)['"]\s*,\s*(?:textBody\s*,\s*)?registerUuidParamValidation\(\s*require\(\s*['"]\.\/routes\/([^'"]+)['"]\s*\)\s*\)\s*\)/g;
   for (const [, mount, file] of indexSource.matchAll(mountRe)) {
     const router = require(path.join(__dirname, file));
     for (const layer of router.stack) {
@@ -99,6 +119,33 @@ test('API.md marks every alias as deprecated and names its canonical route', () 
   for (const target of targets) {
     assert.ok(implemented.has(target), `deprecated alias points at missing route ${target}`);
   }
+});
+
+test('OpenAPI documents every route in the live API route table', () => {
+  const missing = documentedTableRoutes()
+    .filter((route) => {
+      const [method, routePath] = route.split(' ');
+      const openApiPath = routePath.replace(/:([A-Za-z][A-Za-z0-9]*)/g, '{$1}');
+      return !openApiSpec.paths?.[openApiPath]?.[method.toLowerCase()];
+    });
+
+  assert.deepEqual(missing, [], `routes missing OpenAPI operations: ${missing.join(', ')}`);
+  assert.ok(openApiSpec.paths?.['/api/users/me']?.get);
+});
+
+test('OpenAPI does not expose operations absent from the live API route table', () => {
+  const documented = new Set(documentedTableRoutes().map((route) => {
+    const [method, routePath] = route.split(' ');
+    return `${method.toLowerCase()} ${routePath.replace(/:([A-Za-z][A-Za-z0-9]*)/g, '{$1}')}`;
+  }));
+  const phantom = Object.entries(openApiSpec.paths || {}).flatMap(([routePath, operations]) =>
+    Object.keys(operations)
+      .filter((method) => ['get', 'post', 'put', 'patch', 'delete'].includes(method))
+      .map((method) => `${method} ${routePath}`)
+      .filter((route) => !documented.has(route))
+  );
+
+  assert.deepEqual(phantom, [], `OpenAPI operations without live routes: ${phantom.join(', ')}`);
 });
 
 test('no router registers a route that an earlier mount already serves', () => {
