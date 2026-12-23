@@ -22,6 +22,9 @@ CrowdPay lets creators, startups, and communities raise funds globally. Each cam
 
 ## Architecture
 
+For the detailed request and data-flow diagram, see
+[`backend/docs/architecture-data-flow.md`](backend/docs/architecture-data-flow.md).
+
 ```
 Browser  ──────────────────────────────────────────────────────────────
   React 18 + Vite │ React Router │ Freighter wallet │ i18next (en, fr)
