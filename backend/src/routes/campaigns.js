@@ -19,7 +19,8 @@ const { queueFailedCampaignRefunds } = require('../services/campaignStatusAction
 const { provisionCampaignContracts } = require('../services/sorobanService');
 const { isValidContractId, isSorobanEnabled } = require('../services/sorobanService');
 const { sendEmailSafe } = require('../services/emailService');
-const { uploadCampaignCoverImage } = require('../services/storage');
+const { uploadCampaignCoverImage, deleteStoredObjectByUrl } = require('../services/storage');
+const { isWellFormedImage } = require('../utils/imageType');
 const { isKycRequiredForCampaigns } = require('../services/kycProvider');
 const { listCreatorCampaigns } = require('../services/userDashboardService');
 const { encryptSecret } = require('../services/walletService');
@@ -1222,13 +1223,30 @@ router.post(
         cover_image: 'No image uploaded',
       });
     }
+    // The declared Content-Type passed the filter; the bytes must agree and
+    // the file must be a complete image, not a polyglot (#560).
+    if (!isWellFormedImage(req.file.buffer, req.file.mimetype)) {
+      return sendErrorResponse(res, 422, 'File content does not match its image type', {
+        cover_image: 'File is not a valid JPG, PNG or WEBP image',
+      });
+    }
 
     try {
+      const { rows: previousRows } = await db.query(
+        'SELECT cover_image_url FROM campaigns WHERE id = $1',
+        [req.params.id]
+      );
       const coverImageUrl = await uploadCampaignCoverImage(req.params.id, req.file);
       const { rows: updatedRows } = await db.query(
         'UPDATE campaigns SET cover_image_url = $1 WHERE id = $2 RETURNING *',
         [coverImageUrl, req.params.id]
       );
+      // The replaced image is now orphaned (#561). Best effort: a failed
+      // delete leaves an object for the periodic sweep, never a failed request.
+      const previousUrl = previousRows[0] && previousRows[0].cover_image_url;
+      if (previousUrl && previousUrl !== coverImageUrl) {
+        deleteStoredObjectByUrl(previousUrl, req.params.id).catch(() => {});
+      }
       res.json(updatedRows[0]);
     } catch (err) {
       return sendErrorResponse(res, 500, 'Could not upload campaign cover image');
