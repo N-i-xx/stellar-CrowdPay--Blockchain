@@ -74,7 +74,7 @@ const isTest = process.env.NODE_ENV === 'test';
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: isTest ? 100000 : 10,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -82,7 +82,7 @@ const registerLimiter = rateLimit({
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isTest ? 100000 : 20,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -250,8 +250,41 @@ async function revokeRefreshToken(token) {
   );
 }
 
+/**
+ * Atomically mark a refresh token as used. Returns false when it was already
+ * revoked, including by a concurrent request that presented the same token
+ * a moment earlier: the row lock taken by this UPDATE means only one of
+ * them can flip revoked_at from NULL.
+ */
+async function claimRefreshToken(token) {
+  const { rows } = await db.query(
+    `UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL RETURNING id`,
+    [hashToken(token)]
+  );
+  return rows.length > 0;
+}
+
+async function revokeSessionFamily(familyId, userId) {
+  if (familyId) {
+    await db.query(
+      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id = $1 AND revoked_at IS NULL`,
+      [familyId]
+    );
+  } else {
+    await db.query(
+      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
+      [userId]
+    );
+  }
+}
+
+/**
+ * Single-use rotation: claim the old token, then issue its successor in the
+ * same family. Returns null when the old token had already been used; the
+ * caller treats that as reuse.
+ */
 async function rotateRefreshToken(oldToken, userId, familyId = null) {
-  await revokeRefreshToken(oldToken);
+  if (!(await claimRefreshToken(oldToken))) return null;
   return createRefreshToken(userId, familyId);
 }
 
@@ -300,9 +333,7 @@ router.post('/register', registerLimiter, registerValidation, validateRequest, a
    *         content:
    *           application/json:
    *             schema:
-   *               type: object
-   *               properties:
-   *                 error: { type: string }
+   *               $ref: '#/components/schemas/ApiErrorResponse'
    */
   const { email, password, name, role } = req.body;
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -435,9 +466,7 @@ router.post('/login', loginLimiter, loginValidation, validateRequest, asyncHandl
    *         content:
    *           application/json:
    *             schema:
-   *               type: object
-   *               properties:
-   *                 error: { type: string }
+   *               $ref: '#/components/schemas/ApiErrorResponse'
    */
   const { email, password } = req.body;
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -523,17 +552,13 @@ router.post('/login', loginLimiter, loginValidation, validateRequest, asyncHandl
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  *       403:
  *         description: The account is suspended
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  */
 router.post('/refresh', asyncHandler(async (req, res) => {
   const token = req.cookies?.[REFRESH_TOKEN_COOKIE_NAME];
@@ -567,8 +592,22 @@ router.post('/refresh', asyncHandler(async (req, res) => {
     return sendErrorResponse(res, 403, 'Your account has been suspended');
   }
 
+  const rotated = await rotateRefreshToken(token, user.id, user.family_id);
+  if (!rotated) {
+    // Lost the race to another request presenting the same token: one of the
+    // two is a replay, so revoke the whole family as for any other reuse.
+    logger.warn('Refresh token reuse detected during rotation, revoking session family', {
+      user_id: user.user_id,
+      family_id: user.family_id,
+      token_id: user.token_id,
+    });
+    await revokeSessionFamily(user.family_id, user.user_id);
+    clearRefreshTokenCookie(res);
+    clearAccessTokenCookie(res);
+    return sendErrorResponse(res, 401, 'Refresh token reuse detected; session revoked');
+  }
   const { accessToken } = generateTokens(user);
-  const { token: newRefreshToken, expiresAt } = await rotateRefreshToken(token, user.id, user.family_id);
+  const { token: newRefreshToken, expiresAt } = rotated;
 
   setRefreshTokenCookie(res, newRefreshToken, expiresAt);
   setAccessTokenCookie(res, accessToken);
@@ -625,7 +664,7 @@ const RESEND_COOLDOWN_MS = 60 * 1000; // 1 minute between resend attempts
 const resendVerificationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: isTest ? 100000 : 5,
-  message: { error: 'Too many verification requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many verification requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -789,9 +828,7 @@ router.post('/resend-verification', resendVerificationLimiter, requireAuth, asyn
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  *       429:
  *         description: Too many requests
  */
@@ -872,9 +909,7 @@ router.post(
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  *       429:
  *         description: Too many requests
  */
@@ -926,5 +961,6 @@ module.exports.createRefreshToken = createRefreshToken;
 module.exports.validateRefreshToken = validateRefreshToken;
 module.exports.revokeRefreshToken = revokeRefreshToken;
 module.exports.rotateRefreshToken = rotateRefreshToken;
+module.exports.claimRefreshToken = claimRefreshToken;
 module.exports.hashToken = hashToken;
 module.exports.REFRESH_TOKEN_COOKIE_NAME = REFRESH_TOKEN_COOKIE_NAME;

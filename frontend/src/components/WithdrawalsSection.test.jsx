@@ -23,6 +23,7 @@ vi.mock('../services/api', () => ({
     requestWithdrawal: vi.fn(),
     approveWithdrawalCreator: vi.fn(),
     approveWithdrawalPlatform: vi.fn(),
+    rebuildWithdrawal: vi.fn(),
     cancelWithdrawal: vi.fn(),
     rejectWithdrawal: vi.fn(),
     getWithdrawal: vi.fn(),
@@ -71,6 +72,7 @@ beforeEach(() => {
   api.requestWithdrawal.mockResolvedValue({ id: 'wd-new' });
   api.approveWithdrawalCreator.mockResolvedValue({});
   api.approveWithdrawalPlatform.mockResolvedValue({});
+  api.rebuildWithdrawal.mockResolvedValue({});
   api.cancelWithdrawal.mockResolvedValue({});
   api.rejectWithdrawal.mockResolvedValue({});
   api.submitMilestoneEvidence.mockResolvedValue({});
@@ -191,12 +193,14 @@ describe('WithdrawalsSection creator signing', () => {
     const row = screen.getByText(/awaiting creator signature/i).closest('li');
     await user.click(within(row).getByRole('button', { name: /^cancel$/i }));
     await waitFor(() =>
-      expect(api.cancelWithdrawal).toHaveBeenCalledWith('wd-1', { reason: 'Cancelled by creator' })
+      expect(api.cancelWithdrawal).toHaveBeenCalledWith('wd-1', {
+        reason: { code: 'creator_cancelled', detail: 'Cancelled by creator' },
+      })
     );
     expect(toast).toHaveBeenCalledWith('Withdrawal cancelled', 'success');
   });
 
-  it('flags an expired XDR (410) and asks the creator to re-request', async () => {
+  it('flags an expired XDR (410) and rebuilds it', async () => {
     api.listWithdrawals.mockResolvedValue([pendingRow()]);
     api.approveWithdrawalCreator.mockRejectedValue(
       Object.assign(new Error('Gone'), { status: 410 })
@@ -204,9 +208,12 @@ describe('WithdrawalsSection creator signing', () => {
     const user = userEvent.setup();
     renderSection();
     await user.click(await screen.findByRole('button', { name: /sign as creator/i }));
-    expect(await screen.findByText(/expired — please re-request/i)).toBeInTheDocument();
+    expect(await screen.findByText(/expired — rebuild required/i)).toBeInTheDocument();
     expect(screen.getByText(/this withdrawal xdr has expired/i)).toBeInTheDocument();
     expect(toast).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /rebuild xdr/i }));
+    await waitFor(() => expect(api.rebuildWithdrawal).toHaveBeenCalledWith('wd-1'));
+    expect(toast).toHaveBeenCalledWith('Withdrawal XDR rebuilt', 'success');
   });
 
   it('signs in Freighter for non-custodial creators', async () => {
@@ -269,7 +276,7 @@ describe('WithdrawalsSection platform approval', () => {
     await user.click(screen.getByRole('button', { name: /confirm reject/i }));
     await waitFor(() =>
       expect(api.rejectWithdrawal).toHaveBeenCalledWith('wd-1', {
-        reason: 'Destination not verified',
+        reason: { code: 'platform_rejected', detail: 'Destination not verified' },
       })
     );
     expect(api.approveWithdrawalPlatform).not.toHaveBeenCalled();
@@ -346,5 +353,29 @@ describe('WithdrawalsSection milestone releases', () => {
       })
     );
     expect(onReleased).toHaveBeenCalled();
+  });
+});
+
+describe('WithdrawalsSection additional status states', () => {
+  it('renders rejected withdrawal status and reason', async () => {
+    api.listWithdrawals.mockResolvedValue([
+      pendingRow({
+        id: 'wd-rej',
+        status: 'rejected',
+        rejection_reason: 'Missing receipt',
+      }),
+    ]);
+    renderSection();
+    expect(await screen.findByText(/rejected/i)).toBeInTheDocument();
+  });
+
+  it('disables milestone release button when milestone is already released', async () => {
+    renderSection({
+      milestones: [
+        { id: 'm-done', title: 'Delivered', release_percentage: '100', status: 'released' },
+      ],
+    });
+    expect(await screen.findByText(/uses milestone-based releases/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request milestone release/i })).not.toBeInTheDocument();
   });
 });

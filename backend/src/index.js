@@ -150,6 +150,7 @@ Sentry.init({
 });
 
 const path = require('path');
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -157,18 +158,19 @@ const cookieParser = require('cookie-parser');
 const logger = require('./config/logger');
 const { requestIdMiddleware } = require('./middleware/requestId');
 const { requestLogger } = require('./middleware/requestLogger');
-const { originCheck } = require('./middleware/originCheck');
+const { originCheck, cookieOriginCheck } = require('./middleware/originCheck');
 const { normalizeErrorResponse, errorHandler, sendErrorResponse } = require('./middleware/errorHandler');
 const { startLedgerMonitor, getLedgerStreamHealth } = require('./services/ledgerMonitor');
 const { refreshActiveCampaignStatuses } = require('./services/campaignStatusService');
 const { sendAlert } = require('./services/alerting');
 const { assertNoLegacyPlaintextUserWalletSecrets } = require('./services/walletSecrets');
 const db = require('./config/database');
-const { getPlatformFeeBps } = require('./utils/amounts');
 const swaggerUi = require('swagger-ui-express');
 const swaggerJsdoc = require('swagger-jsdoc');
+const { completeOpenApiCoverage } = require('./utils/openApiCoverage');
 const rateLimit = require('express-rate-limit');
 const { jsonBody } = require('./middleware/bodyLimits');
+const { registerUuidParamValidation } = require('./middleware/uuidParams');
 
 const app = express();
 
@@ -253,7 +255,7 @@ const globalApiLimiter = rateLimit({
   max: isTest ? 100000 : 100,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   skip: (req) => {
     if (isTest) return true;
     const isPost = req.method === 'POST';
@@ -267,10 +269,11 @@ const globalApiLimiter = rateLimit({
 });
 app.use('/api', globalApiLimiter);
 app.use('/api', originCheck);
+// Cookie-authenticated writes must carry an allowlisted Origin/Referer (#553).
+app.use('/api', cookieOriginCheck);
 
-// Swagger is the single source of truth for the API surface. The spec is
-// assembled from the JSDoc annotations in the route files so that the docs
-// served at /api/docs cannot drift from the implemented routes.
+// Route annotations provide endpoint details; the API table fills in any
+// missing operations so every live path remains discoverable in Swagger.
 const openApiSpec = swaggerJsdoc({
   definition: {
     openapi: '3.0.0',
@@ -279,17 +282,45 @@ const openApiSpec = swaggerJsdoc({
       version: '1.0.0',
     },
     components: {
+      schemas: {
+        ApiErrorResponse: {
+          type: 'object',
+          required: ['error'],
+          properties: {
+            error: {
+              type: 'object',
+              required: ['code', 'message'],
+              properties: {
+                code: { type: 'string' },
+                message: { type: 'string' },
+                fields: { type: 'object', additionalProperties: true },
+              },
+            },
+            errors: { type: 'array', items: { type: 'object' } },
+          },
+          additionalProperties: true,
+        },
+      },
       securitySchemes: {
         bearerAuth: {
           type: 'http',
           scheme: 'bearer',
           bearerFormat: 'JWT',
         },
+        emailWebhookToken: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'X-Email-Webhook-Token',
+        },
       },
     },
   },
   apis: ['./src/routes/*.js'],
 });
+completeOpenApiCoverage(
+  openApiSpec,
+  fs.readFileSync(path.join(__dirname, '..', 'API.md'), 'utf8')
+);
 
 // Docs are gated: enabled only when ENABLE_API_DOCS is explicitly truthy, or
 // (when the flag is unset) only outside production. This keeps the public
@@ -328,7 +359,7 @@ app.use('/api/webhooks', textBody, require('./routes/webhooks'));
 app.use('/api/milestones', require('./routes/milestones'));
 app.use('/api', require('./routes/disputes'));
 app.use('/api/notifications', require('./routes/notifications'));
-app.use('/api', require('./routes/seo'));
+app.use('/api/seo', require('./routes/seo'));
 
 app.get('/health', async (_, res) => {
   try {
@@ -338,29 +369,8 @@ app.get('/health', async (_, res) => {
     sendErrorResponse(res, 503, err.message, undefined, undefined, { status: 'error' });
   }
 });
-app.get('/api/config', (_, res) =>
-  res.json({ platform_fee_bps: getPlatformFeeBps() })
-);
-
-// Public platform stats — used on the hero / landing section.
-// Cached for 60 s; invalidated by ledgerMonitor after each indexed contribution.
-const cache = require('./utils/cache');
-const STATS_CACHE_KEY = 'stats:public';
-app.get('/api/stats', async (_req, res) => {
-  const cached = cache.get(STATS_CACHE_KEY);
-  if (cached) return res.json(cached);
-
-  try {
-    // #394: one documented predicate for all three counters.
-    const payload = await require('./services/publicStats').fetchPublicStats(db);
-
-    cache.set(STATS_CACHE_KEY, payload, 60_000); // 60 s TTL
-    res.json(payload);
-  } catch (err) {
-    logger.error('Failed to fetch public stats', { error: err.message });
-    sendErrorResponse(res, 500, 'Failed to fetch stats');
-  }
-});
+// Public platform config and landing-page stats (GET /api/config, /api/stats).
+app.use('/api', registerUuidParamValidation(require('./routes/publicInfo')));
 
 app.get('/health/ledger', async (_req, res) => {
   try {

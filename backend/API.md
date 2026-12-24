@@ -44,6 +44,57 @@ Browse the interactive API docs at `GET /api/docs` (served from the same spec).
   returns the original 2xx response with `Idempotent-Replayed: true`; a different body returns `422`,
   and a request still in progress returns `409`.
 
+### Authentication modes
+
+The API accepts three kinds of credentials. Browser clients use the session cookie; server-to-server clients use either an access token or an API key as a bearer token.
+
+**1. Browser session (cookie).** Log in and let the browser store the httpOnly `cp_token` cookie. Your JavaScript cannot read it, so send requests with `credentials: "include"`:
+
+```js
+await fetch("/api/auth/login", {
+  method: "POST",
+  credentials: "include",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ email, password }),
+});
+
+const me = await fetch("/api/users/me", { credentials: "include" }).then((r) => r.json());
+```
+
+Session requests are not limited by API key scopes; they have the user's full access, subject to their role.
+
+**2. Access token (bearer).** The login response also contains a `token` field. Pass it in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" "$API/api/users/me"
+```
+
+**3. API key (bearer, server-to-server).** Create a key while logged in. The raw key starts with `cp_live_` and is returned only once:
+
+```bash
+curl -X POST "$API/api/api-keys" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"label":"CI deploy key","scopes":["read","write"]}'
+# => { "id": "...", "scopes": ["read","write"], "api_key": "cp_live_...", ... }
+
+curl -H "Authorization: Bearer cp_live_..." "$API/api/campaigns"
+```
+
+Keys are checked against the scopes below. A revoked or unknown key returns `401`; a valid key without the required scope returns `403` with a message such as `API key requires write scope`.
+
+**API key scopes**
+
+| Scope | Grants |
+|---|---|
+| `read` | `GET` and `HEAD` requests on any route, including `GET /api/withdrawals/*` |
+| `write` | Non-GET requests on routes not listed below |
+| `withdrawals` | Non-GET requests on `/api/withdrawals/*` (does not grant `GET`; combine with `read`) |
+| `developer` | All methods on `/api/api-keys*` and `/api/webhooks*` |
+| `full` | Everything above |
+
+`developer` and `full` can only be granted by admin users; other users requesting them get `403`. If `scopes` is omitted, the key gets `read`, `write` and `withdrawals`.
+
 Auth column in the table:
 
 | Value | Meaning |
@@ -215,6 +266,12 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 | `PATCH` | `/api/admin/users/:id/demote` | Super admin | |
 | `GET` | `/api/admin/audit-log` | Admin | `limit` max 100; pass `pagination.next_before_id` as `before_id` for the next page |
 | `GET` | `/api/admin/milestones` | Admin | |
+| `GET` | `/api/admin/security/lockouts` | Admin | Active login lockouts |
+| `GET` | `/api/admin/security/auth-events` | Admin | Login audit trail; supports event type, email, limit, and cursor filters |
+| `POST` | `/api/admin/security/lockouts/unlock` | Admin | Body `{ email, note? }` |
+| `GET` | `/api/admin/security/api-keys/:id/usage` | Admin | API-key usage audit; supports outcome and cursor filters |
+| `GET` | `/api/admin/refund-queue` | Admin | Pending refunds with SLA tracking |
+| `GET` | `/api/admin/disputes` | Admin | Paginated dispute list |
 
 ### Developer: API keys and webhooks
 
@@ -222,7 +279,9 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/api-keys` | User | |
 | `POST` | `/api/api-keys` | User | Raw key is returned once |
+| `POST` | `/api/api-keys/:id/rotate` | User | Rotate a key; the replacement secret is returned once |
 | `DELETE` | `/api/api-keys/:id` | User | |
+| `GET` | `/api/api-keys/:id/usage` | User | Usage audit for the authenticated user's key |
 | `GET` | `/api/webhooks` | User | |
 | `POST` | `/api/webhooks` | User | |
 | `DELETE` | `/api/webhooks/:id` | User | |
@@ -236,6 +295,8 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/notifications` | User | |
 | `PATCH` | `/api/notifications/read-all` | User | |
+| `GET` | `/api/notifications/preferences` | User | |
+| `PUT` | `/api/notifications/preferences` | User | Replace notification preferences |
 | `PATCH` | `/api/notifications/:id/read` | User | |
 
 ### Platform
@@ -510,6 +571,10 @@ Body:
 - `destination_key` (required)
 - `amount` (required)
 
+When `WITHDRAWAL_HIGH_VALUE_THRESHOLD` is set, withdrawals at or above that amount
+are subject to optional `WITHDRAWAL_DESTINATION_ALLOWLIST` and
+`WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION` checks.
+
 Returns `201` with withdrawal request (`creator_signed=false`, `platform_signed=false`, `status=pending`).
 
 Appends an audit row to `withdrawal_approval_events` with action `requested`.
@@ -550,11 +615,17 @@ Success:
 
 ### `POST /api/withdrawals/:id/cancel`
 
-Creator-only. Cancels a **pending** request **before** creator signature (`creator_signed=false`). Sets `status=denied` and stores optional `reason` in `denial_reason`. Logs `creator_cancelled`.
+Creator-only. Cancels a **pending** request **before** creator signature (`creator_signed=false`). Sets `status=denied` and stores the structured `reason` in `denial_reason` and audit metadata. Body: `{ "reason": { "code": "...", "detail": "..." } }`. Logs `creator_cancelled`.
 
 ### `POST /api/withdrawals/:id/reject`
 
-Platform-only (same rules as platform approve). Rejects a **pending** request **after** creator has signed and **before** platform signature. Sets `status=denied`. Body optional: `{ "reason": "..." }`. Logs `platform_rejected`.
+Platform-only (same rules as platform approve). Rejects a **pending** request **after** creator has signed and **before** platform signature. Sets `status=denied`. Body: `{ "reason": { "code": "...", "detail": "..." } }`. Logs `platform_rejected`.
+
+### `POST /api/withdrawals/:id/rebuild`
+
+Creator-only. Rebuilds an expired pending XDR with the original amount, destination,
+and campaign asset. Clears the creator signature so the fresh XDR must be signed again.
+The previous XDR is replaced atomically and the audit timeline records the rebuild.
 
 ### `GET /api/withdrawals/campaign/:campaignId`
 

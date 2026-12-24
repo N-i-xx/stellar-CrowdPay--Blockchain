@@ -39,7 +39,8 @@ test('dispute create: rejects bad reasons, wrong types, oversized text, javascri
   for (const [id, body, message] of cases) {
     const res = await request(disputes).post(`/campaigns/${id}/disputes`).send(body);
     assert.equal(res.status, 422, JSON.stringify(body));
-    assert.match(res.body.error, message);
+    assert.match(res.body.error.message, message);
+    assert.ok(Object.values(res.body.error.fields).some((fieldMessage) => message.test(fieldMessage)));
     assert.ok(Array.isArray(res.body.errors));
   }
 });
