@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const proxyquire = require('proxyquire').noCallThru();
 
-function buildLedgerMonitor(mockQuery) {
+function buildLedgerMonitor(mockQuery, options = {}) {
   const updates = [];
   const wrappedQuery = async (text, params) => {
     if (text.includes('UPDATE campaigns') && text.includes('raised_amount = raised_amount +')) {
@@ -32,7 +32,7 @@ function buildLedgerMonitor(mockQuery) {
 
   const ledgerMonitor = proxyquire('./ledgerMonitor', {
     '../config/database': mockDb,
-    '../config/stellar': { server: {} },
+    '../config/stellar': { server: options.server || {} },
     './stellarService': { getCampaignBalance: async () => ({}) },
     './emailService': { sendContributionReceipt: async () => {} },
     '../utils/cache': { invalidate: () => {}, invalidatePrefix: () => {} },
