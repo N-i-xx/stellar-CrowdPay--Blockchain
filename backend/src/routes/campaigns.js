@@ -311,13 +311,6 @@ router.get('/', getCampaignsValidation, validateRequest, asyncHandler(async (req
     params.push(category);
     filters.push(`c.category = $${params.length}`);
   }
-  if (search) {
-    const escaped = String(search).replace(/[%_\\]/g, '\\$&');
-    params.push(`%${escaped}%`);
-    filters.push(
-      `(c.title ILIKE $${params.length} OR COALESCE(c.description, '') ILIKE $${params.length})`
-    );
-  }
 
   // Keyset (cursor) pagination for the hot sorts: a page is an index range
   // scan on (sort value, id) instead of scanning and discarding OFFSET rows.
@@ -684,16 +677,20 @@ router.get('/:id', asyncHandler(async (req, res) => {
 
 // Embeddable campaign widget data (public, with permissive CORS)
 router.get('/:id/embed', asyncHandler(async (req, res) => {
-  // Allow this endpoint to be accessed from any origin for embedding
+  // Public, read-only, credential-free: safe to allow any origin for embedding
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Methods', 'GET');
   res.header('Access-Control-Allow-Headers', 'Content-Type');
+  res.header('Cache-Control', 'public, max-age=30');
+  res.header('X-Content-Type-Options', 'nosniff');
 
-  const campaignId = parseInt(req.params.id, 10);
+  const campaignId = req.params.id;
+  // Only expose publicly visible campaigns (not deleted, draft or suspended)
   const { rows } = await db.query(
     `SELECT id, title, description, target_amount, raised_amount, asset_type, status,
             (SELECT COUNT(*)::int FROM contributions c WHERE c.campaign_id = campaigns.id) AS backer_count
-     FROM campaigns WHERE id = $1 AND ${NOT_DELETED}`,
+     FROM campaigns
+     WHERE id = $1 AND ${NOT_DELETED} AND status NOT IN ('draft', 'suspended')`,
     [campaignId]
   );
   if (!rows.length) return sendErrorResponse(res, 404, 'Campaign not found');
@@ -712,6 +709,7 @@ router.get('/:id/embed', asyncHandler(async (req, res) => {
     asset_type: campaign.asset_type,
     status: campaign.status,
     backer_count: campaign.backer_count,
+    contributor_count: campaign.backer_count,
     progress_percentage: Math.round(pct * 10) / 10,
     contribution_url: `${process.env.FRONTEND_URL || 'http://localhost:5173'}/campaigns/${campaign.id}`,
   });
