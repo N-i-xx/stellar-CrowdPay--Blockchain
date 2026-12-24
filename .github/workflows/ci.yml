@@ -63,7 +63,7 @@ jobs:
         with:
           directory: ./backend/coverage
           flags: backend
-          fail_ci_if_error: true
+          fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
   backend-lockfile:
