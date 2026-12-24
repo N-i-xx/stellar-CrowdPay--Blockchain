@@ -1,6 +1,7 @@
 const db = require('../config/database');
 const { getCampaignBalance } = require('./stellarService');
 const logger = require('../config/logger');
+const { sendAlert } = require('./alerting');
 
 async function reconcileCampaign(campaign) {
   try {

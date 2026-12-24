@@ -153,7 +153,7 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 | `GET` | `/api/campaigns` | Public | List/search with filters. Paginate with `limit` + `cursor` (`next_cursor` from the previous page) for `sort=newest` / `most_funded`; `offset` still works but is slower on deep pages |
 | `POST` | `/api/campaigns` | User | Creator/admin; requires verified email (and KYC when enforced) |
 | `GET` | `/api/campaigns/mine` | User | Campaigns the user created |
-| `GET` | `/api/campaigns/categories` | Public | |
+| `GET` | `/api/campaigns/categories` | Public | Active-campaign count per category; see details below |
 | `GET` | `/api/campaigns/featured` | Public | |
 | `GET` | `/api/campaigns/:id` | Public | |
 | `PATCH` | `/api/campaigns/:id` | User | Campaign creator only; title, description, deadline |
@@ -266,6 +266,12 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 | `PATCH` | `/api/admin/users/:id/demote` | Super admin | |
 | `GET` | `/api/admin/audit-log` | Admin | `limit` max 100; pass `pagination.next_before_id` as `before_id` for the next page |
 | `GET` | `/api/admin/milestones` | Admin | |
+| `GET` | `/api/admin/security/lockouts` | Admin | Active login lockouts |
+| `GET` | `/api/admin/security/auth-events` | Admin | Login audit trail; supports event type, email, limit, and cursor filters |
+| `POST` | `/api/admin/security/lockouts/unlock` | Admin | Body `{ email, note? }` |
+| `GET` | `/api/admin/security/api-keys/:id/usage` | Admin | API-key usage audit; supports outcome and cursor filters |
+| `GET` | `/api/admin/refund-queue` | Admin | Pending refunds with SLA tracking |
+| `GET` | `/api/admin/disputes` | Admin | Paginated dispute list |
 
 ### Developer: API keys and webhooks
 
@@ -273,7 +279,9 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/api-keys` | User | |
 | `POST` | `/api/api-keys` | User | Raw key is returned once |
+| `POST` | `/api/api-keys/:id/rotate` | User | Rotate a key; the replacement secret is returned once |
 | `DELETE` | `/api/api-keys/:id` | User | |
+| `GET` | `/api/api-keys/:id/usage` | User | Usage audit for the authenticated user's key |
 | `GET` | `/api/webhooks` | User | |
 | `POST` | `/api/webhooks` | User | |
 | `DELETE` | `/api/webhooks/:id` | User | |
@@ -287,6 +295,8 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/notifications` | User | |
 | `PATCH` | `/api/notifications/read-all` | User | |
+| `GET` | `/api/notifications/preferences` | User | |
+| `PUT` | `/api/notifications/preferences` | User | Replace notification preferences |
 | `PATCH` | `/api/notifications/:id/read` | User | |
 
 ### Platform
@@ -305,6 +315,36 @@ Deprecated aliases still respond but will be removed; new integrations must use 
   router) were undocumented duplicates of `/api/auth/*`. No client used them, so they have been removed. Use `/api/auth/*`.
 
 ## Endpoint details
+
+### Campaign member roles and permissions
+
+Campaign membership uses the `campaign_members` table. Accepted members have one
+of these roles:
+
+| Capability | Owner | Platform admin | Editor (`manager`) | Viewer |
+| --- | --- | --- | --- | --- |
+| Create campaign updates | Yes | Yes | Yes | No |
+| Create milestones or upload a cover image | Yes | Yes | No | No |
+| Invite members or change member roles | Yes | Yes | No | No |
+| Remove another member | Yes | Yes | No | No |
+| Leave the campaign | Yes | Yes | Yes | Yes |
+
+Campaign creators are treated as implicit owners. Platform admins bypass the
+campaign member check and receive owner-level access. The `manager` API role is
+the editor role described above; `viewer` is read-only.
+
+Member management endpoints:
+
+- `POST /api/campaigns/:id/members` — owner only; invite an email with `owner`,
+  `manager`, or `viewer` as the role.
+- `GET /api/campaigns/:id/members` — owner only; list accepted and pending
+  members.
+- `PATCH /api/campaigns/:id/members/:userId` — owner only; change a member's
+  role.
+- `DELETE /api/campaigns/:id/members/:userId` — owner/admin can remove another
+  member; any member can remove themselves.
+- `POST /api/campaigns/:id/members/accept` — authenticated; accept an invitation
+  with its token.
 
 ### `GET /api/users/me`
 
@@ -341,6 +381,31 @@ KYC provider callback. Updates the matched user to `verified` or `rejected` from
 Email provider bounce and complaint events (SendGrid, Mailgun). Suppresses the recipient email address from future non-essential delivery attempts.
 
 **Authentication:** Requires the shared secret passed exclusively via the `X-Email-Webhook-Token` request header (matching `EMAIL_WEBHOOK_SECRET`). Query parameter tokens are rejected to prevent secret leakage in logs.
+
+### `GET /api/campaigns/categories`
+
+Returns `[{ "category": "technology", "count": 12 }, ...]`: one row per
+category that has at least one visible campaign (not deleted, not `draft` or
+`failed`), sorted by count and then by name. The response is cached for 5
+minutes. Categories with no campaigns are omitted.
+
+The allowed values are defined once, in `VALID_CATEGORIES`
+(`backend/src/middleware/validation.js`): `technology`, `community`, `arts`,
+`education`, `environment`, `health`, `business`, `open_source`, `other`.
+The following must list exactly the same keys, and
+`backend/src/utils/categories.consistency.test.js` fails if they drift:
+
+- the `campaigns.category` CHECK constraint (in `schema.sql` and in
+  migration `20260602_campaign_categories.sql`);
+- the frontend `CATEGORY_KEYS` (`frontend/src/lib/categories.js`);
+- the `categories.*` labels in each frontend locale.
+
+`POST /api/campaigns` and `GET /api/campaigns?category=` reject any other
+value with a 422.
+
+To add a category, update `VALID_CATEGORIES`, add a migration that replaces
+the CHECK constraint, update `schema.sql` and `CATEGORY_KEYS`, and add a
+label to every locale.
 
 ### `POST /api/campaigns`
 

@@ -97,7 +97,7 @@ router.get('/seo/head', async (req, res) => {
          FROM campaigns
         WHERE id = $1
           AND deleted_at IS NULL
-          AND status <> 'draft'`,
+          AND status NOT IN ('draft', 'suspended')`,
       [campaignId]
     );
 

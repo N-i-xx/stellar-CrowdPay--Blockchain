@@ -6,6 +6,106 @@ const { listCreatorCampaigns, listUserContributions } = require('../services/use
 const asyncHandler = require('../utils/asyncHandler');
 const { updateUserValidation, validateRequest } = require('../middleware/validation');
 
+/**
+ * @openapi
+ * /api/users/me:
+ *   get:
+ *     tags: [Users]
+ *     summary: Get the authenticated user's profile
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Current profile and campaign KYC requirement
+ *       401:
+ *         description: Authentication required
+ *   patch:
+ *     tags: [Users]
+ *     summary: Update the authenticated user's display name
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name]
+ *             properties:
+ *               name:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Updated profile
+ *       400:
+ *         description: Invalid display name
+ *       401:
+ *         description: Authentication required
+ * /api/users/me/kyc/start:
+ *   post:
+ *     tags: [Users]
+ *     summary: Start an identity verification session
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       201:
+ *         description: Hosted identity verification session created
+ *       200:
+ *         description: Identity verification is already complete
+ *       401:
+ *         description: Authentication required
+ *       502:
+ *         description: Identity verification provider unavailable
+ * /api/users/me/campaigns:
+ *   get:
+ *     tags: [Users]
+ *     summary: List the authenticated user's campaigns
+ *     deprecated: true
+ *     description: Deprecated alias of GET /api/campaigns/mine.
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Campaign list
+ *       401:
+ *         description: Authentication required
+ * /api/users/me/stats:
+ *   get:
+ *     tags: [Users]
+ *     summary: Get the authenticated user's campaign totals
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Campaign and raised-fund totals
+ *       401:
+ *         description: Authentication required
+ * /api/users/me/balance:
+ *   get:
+ *     tags: [Users]
+ *     summary: Get the authenticated user's custodial wallet balance
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Wallet balance and public key
+ *       401:
+ *         description: Authentication required
+ * /api/users/me/contributions:
+ *   get:
+ *     tags: [Users]
+ *     summary: List the authenticated user's contributions
+ *     deprecated: true
+ *     description: Deprecated alias of GET /api/contributions/mine.
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Contribution list
+ *       401:
+ *         description: Authentication required
+ */
+
 router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   const { rows } = await db.query(
     `SELECT id, email, name, wallet_public_key, wallet_type, role, kyc_status, kyc_completed_at, created_at

@@ -125,9 +125,7 @@ router.post('/', requireAuth, apiKeyCreateValidation, validateRequestUnprocessab
   if (Array.isArray(requestedScopes)) {
     const privilegedRequested = requestedScopes.some((s) => PRIVILEGED_SCOPES.has(s));
     if (privilegedRequested && !req.user.is_admin) {
-      return res.status(403).json({
-        error: 'The "full" and "developer" scopes require admin privileges',
-      });
+      return sendErrorResponse(res, 403, 'The "full" and "developer" scopes require admin privileges');
     }
   }
 

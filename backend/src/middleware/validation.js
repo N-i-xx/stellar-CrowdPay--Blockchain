@@ -205,6 +205,81 @@ const createCampaignValidation = [
     .withMessage(`category must be one of: ${VALID_CATEGORIES.join(', ')}`),
 ];
 
+const UPDATE_CAMPAIGN_FIELDS = [
+  'title',
+  'description',
+  'deadline',
+  'escrow_contract_id',
+  'milestones_contract_id',
+];
+
+const updateCampaignValidation = [
+  body().custom((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Request body must be an object');
+    }
+
+    const unknownField = Object.keys(value).find((field) => !UPDATE_CAMPAIGN_FIELDS.includes(field));
+    if (unknownField) throw new Error(`Cannot update field: ${unknownField}`);
+    const hasEffectiveUpdate = Object.entries(value).some(([field, fieldValue]) =>
+      field !== 'deadline' || (fieldValue !== '' && fieldValue !== null)
+    );
+    if (!hasEffectiveUpdate) throw new Error('No valid fields to update');
+    return true;
+  }),
+  body('title')
+    .optional()
+    .isString()
+    .withMessage('Title must be a string')
+    .bail()
+    .customSanitizer(stripHtml)
+    .notEmpty()
+    .withMessage('Title cannot be empty')
+    .bail()
+    .isLength({ max: 100 })
+    .withMessage('Title must be at most 100 characters'),
+  body('description')
+    .optional()
+    .isString()
+    .withMessage('Description must be a string')
+    .bail()
+    .customSanitizer(stripHtml)
+    .isLength({ max: 1000 })
+    .withMessage('Description must be at most 1000 characters'),
+  body('deadline')
+    .optional({ nullable: true })
+    .isString()
+    .withMessage('Deadline must be a string')
+    .bail()
+    .if((value) => value !== '')
+    .isISO8601({ strict: true })
+    .withMessage('Deadline must be a valid date')
+    .bail()
+    .custom((value) => {
+      if (value === '') return true;
+      const deadline = new Date(value);
+      const today = new Date();
+      deadline.setHours(0, 0, 0, 0);
+      today.setHours(0, 0, 0, 0);
+      return deadline >= today;
+    })
+    .withMessage('Deadline cannot be in the past'),
+  body('escrow_contract_id')
+    .optional({ nullable: true })
+    .isString()
+    .withMessage('escrow_contract_id must be a string')
+    .bail()
+    .isLength({ max: 56 })
+    .withMessage('escrow_contract_id must be at most 56 characters'),
+  body('milestones_contract_id')
+    .optional({ nullable: true })
+    .isString()
+    .withMessage('milestones_contract_id must be a string')
+    .bail()
+    .isLength({ max: 56 })
+    .withMessage('milestones_contract_id must be at most 56 characters'),
+];
+
 const createCampaignUpdateValidation = [
   body('title')
     .customSanitizer(stripHtml)
@@ -352,6 +427,7 @@ function validateRequestAsError(req, res, next) {
 module.exports = {
   VALID_CAMPAIGN_STATUSES,
   VALID_ORDER_BY,
+  VALID_CATEGORIES,
   registerValidation,
   updateUserValidation,
   loginValidation,
@@ -360,6 +436,7 @@ module.exports = {
   passwordValidation,
   validateRequestAsError,
   createCampaignValidation,
+  updateCampaignValidation,
   createCampaignUpdateValidation,
   contributionValidation,
   contributionQuoteValidation,

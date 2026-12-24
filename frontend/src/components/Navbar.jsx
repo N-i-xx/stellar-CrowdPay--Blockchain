@@ -123,12 +123,23 @@ export default function Navbar() {
         <div className="nav-links">
           <select
             value={language}
-            onChange={(e) => i18n.changeLanguage(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              i18n.changeLanguage(next);
+              try {
+                localStorage.setItem('i18nextLng', next);
+              } catch {
+                // Ignore storage errors in restricted browsing modes.
+              }
+              if (typeof document !== 'undefined') {
+                document.documentElement.lang = next;
+              }
+            }}
             aria-label={t('nav.selectLanguage')}
             style={styles.languageSelect}
           >
-            <option value="en">EN</option>
-            <option value="fr">FR</option>
+            <option value="en">EN — English</option>
+            <option value="fr">FR — Français</option>
           </select>
           {user ? (
             <>

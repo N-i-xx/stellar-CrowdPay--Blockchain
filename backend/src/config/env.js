@@ -9,6 +9,9 @@ const REQUIRED = [
   'STELLAR_HORIZON_URL',
   'USDC_ISSUER',
 ];
+
+/** Exhaustive list of accepted STELLAR_NETWORK values. */
+const STELLAR_NETWORKS = ['testnet', 'mainnet'];
 const STORAGE_VARS = ['STORAGE_BUCKET', 'STORAGE_ENDPOINT'];
 
 // Log-level parsing lives in logger.js so startup validation and the logger
@@ -47,6 +50,69 @@ function parsePositiveIntEnv(name, raw) {
   return value;
 }
 
+// Exact values only: "Mainnet" or " mainnet" would otherwise slip past the
+// mainnet-only checks below and run with testnet assumptions.
+const STELLAR_NETWORKS = ['testnet', 'mainnet'];
+
+// Well-known values that identify one network. Using one with the other
+// network is a configuration mistake (#534).
+const NETWORK_MARKERS = {
+  testnet: {
+    usdcIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+    horizonHosts: ['horizon-testnet.stellar.org', 'horizon-futurenet.stellar.org'],
+  },
+  mainnet: {
+    usdcIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+    horizonHosts: ['horizon.stellar.org'],
+  },
+};
+
+function hostOf(url) {
+  try {
+    return new URL(String(url).trim()).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Obvious testnet/mainnet mismatches in the environment (#534). Returns a list
+ * of human-readable problems; empty when the configuration is consistent.
+ * Only well-known public values are checked, so private Horizon instances and
+ * custom assets are never flagged.
+ */
+function findNetworkMismatches(env = process.env) {
+  const network = env.STELLAR_NETWORK;
+  if (!STELLAR_NETWORKS.includes(network)) return [];
+  const other = network === 'mainnet' ? 'testnet' : 'mainnet';
+  const problems = [];
+
+  const horizonHost = hostOf(env.STELLAR_HORIZON_URL);
+  if (horizonHost && NETWORK_MARKERS[other].horizonHosts.includes(horizonHost)) {
+    problems.push(`STELLAR_HORIZON_URL points at ${other} Horizon (${horizonHost}) but STELLAR_NETWORK=${network}`);
+  }
+  if (network === 'mainnet' && horizonHost && /testnet|futurenet/.test(horizonHost)) {
+    if (!NETWORK_MARKERS.testnet.horizonHosts.includes(horizonHost)) {
+      problems.push(`STELLAR_HORIZON_URL looks like a test network (${horizonHost}) but STELLAR_NETWORK=mainnet`);
+    }
+  }
+
+  if (env.USDC_ISSUER && env.USDC_ISSUER.trim() === NETWORK_MARKERS[other].usdcIssuer) {
+    problems.push(`USDC_ISSUER is the ${other} USDC issuer but STELLAR_NETWORK=${network}`);
+  }
+
+  if (network === 'mainnet') {
+    if ((env.ANCHOR_MONEYGRAM_ENV || '').trim().toLowerCase() === 'sandbox' && env.ANCHOR_MONEYGRAM_ENABLED === 'true') {
+      problems.push('ANCHOR_MONEYGRAM_ENV=sandbox is a test environment but STELLAR_NETWORK=mainnet');
+    }
+  }
+  const anchorNetwork = (env.ANCHOR_CUSTOM_NETWORK || '').trim();
+  if (anchorNetwork && anchorNetwork !== network) {
+    problems.push(`ANCHOR_CUSTOM_NETWORK=${anchorNetwork} but STELLAR_NETWORK=${network}`);
+  }
+  return problems;
+}
+
 // Published in backend/.env.example (and CI) so local dev boots out of the box.
 // They must never reach production or mainnet.
 const DEV_ONLY_VALUES = {
@@ -62,6 +128,15 @@ function validateEnv() {
     const list = missing.map((k) => `  - ${k}`).join('\n');
     process.stderr.write(
       `\n[crowdpay] Cannot start: missing required environment variables:\n${list}\n\nSet them in your .env file.\n\n`
+    );
+    process.exit(1);
+  }
+
+  const network = process.env.STELLAR_NETWORK;
+  if (!STELLAR_NETWORKS.includes(network)) {
+    process.stderr.write(
+      `\n[crowdpay] Cannot start: invalid STELLAR_NETWORK "${network}".\n` +
+      `  Accepted values: ${STELLAR_NETWORKS.join(', ')}\n\n`
     );
     process.exit(1);
   }
@@ -92,6 +167,13 @@ function validateEnv() {
     process.exit(1);
   }
 
+  if (!STELLAR_NETWORKS.includes(process.env.STELLAR_NETWORK)) {
+    process.stderr.write(
+      `\n[crowdpay] Cannot start: invalid STELLAR_NETWORK ${JSON.stringify(process.env.STELLAR_NETWORK)}. Use exactly one of: ${STELLAR_NETWORKS.join(', ')}.\n\n`
+    );
+    process.exit(1);
+  }
+
   if (process.env.NODE_ENV === 'production' || process.env.STELLAR_NETWORK === 'mainnet') {
     const devOnly = Object.keys(DEV_ONLY_VALUES).filter((key) => process.env[key] === DEV_ONLY_VALUES[key]);
     if (devOnly.length) {
@@ -101,6 +183,15 @@ function validateEnv() {
       );
       process.exit(1);
     }
+  }
+
+  const mismatches = findNetworkMismatches(process.env);
+  if (mismatches.length) {
+    const list = mismatches.map((m) => `  - ${m}`).join('\n');
+    process.stderr.write(
+      `\n[crowdpay] Cannot start: configuration mixes testnet and mainnet values:\n${list}\n\n`
+    );
+    process.exit(1);
   }
 
   try {
@@ -129,6 +220,7 @@ function validateEnv() {
 module.exports = {
   validateEnv,
   REQUIRED,
+  STELLAR_NETWORKS,
   DEV_ONLY_VALUES,
   LOG_LEVELS,
   DEFAULT_LOG_LEVEL,
@@ -136,3 +228,8 @@ module.exports = {
   parsePositiveIntEnv,
   resolveLogConfig,
 };
+
+// #534: testnet/mainnet consistency checks.
+module.exports.findNetworkMismatches = findNetworkMismatches;
+module.exports.STELLAR_NETWORKS = STELLAR_NETWORKS;
+module.exports.NETWORK_MARKERS = NETWORK_MARKERS;
