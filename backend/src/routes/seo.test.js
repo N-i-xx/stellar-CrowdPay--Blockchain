@@ -13,7 +13,7 @@ function buildApp(queryImpl) {
   });
 
   const app = express();
-  app.use('/api', router);
+  app.use('/api/seo', router);
   return app;
 }
 
@@ -118,7 +118,7 @@ test('excludes deleted and draft campaigns from the lookup', async () => {
   assert.equal(res.text, '');
   assert.equal(seen.length, 1);
   assert.match(seen[0], /deleted_at IS NULL/);
-  assert.match(seen[0], /status <> 'draft'/);
+  assert.match(seen[0], /status NOT IN \('draft', 'suspended'\)/);
 });
 
 test('non-UUID campaign ids are ignored without a database lookup', async () => {
@@ -149,4 +149,20 @@ test('repeated requests for the same campaign are served from cache', async () =
   await request(app).get('/api/seo/head').set('Host', 'crowdpay.test').query({ path: `/campaigns/${CAMPAIGN_ID}` });
 
   assert.equal(queries, 1);
+});
+
+test('excludes deleted, draft and suspended campaigns in the query and returns empty for missing rows', async () => {
+  let sql;
+  const app = buildApp(async (text) => {
+    sql = text;
+    return { rows: [] };
+  });
+  const res = await request(app)
+    .get('/api/seo/head')
+    .query({ path: `/campaigns/${CAMPAIGN_ID}` });
+  assert.equal(res.status, 200);
+  assert.equal(res.text, '');
+  assert.match(sql, /deleted_at IS NULL/);
+  assert.match(sql, /'draft'/);
+  assert.match(sql, /'suspended'/);
 });

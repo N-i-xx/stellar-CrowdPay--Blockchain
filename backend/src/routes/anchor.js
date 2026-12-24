@@ -309,7 +309,7 @@ async function ensureAnchorAuth({ anchor, sessionRow, user, client = db }) {
 
 /**
  * @openapi
- * /api/anchors/info:
+ * /api/anchor/info:
  *   get:
  *     tags: [Anchors]
  *     summary: List supported anchor assets and configured anchors
@@ -339,7 +339,7 @@ router.get('/info', (_req, res) => {
 
 /**
  * @openapi
- * /api/anchors/deposits/start:
+ * /api/anchor/deposits/start:
  *   post:
  *     tags: [Anchors]
  *     summary: Start an anchor deposit that funds a campaign contribution
@@ -493,7 +493,7 @@ router.post('/deposits/start', requireAuth, async (req, res) => {
 
 /**
  * @openapi
- * /api/anchors/sep24/assets:
+ * /api/anchor/sep24/assets:
  *   get:
  *     tags: [Anchors]
  *     summary: List SEP-24 supported assets and anchors
@@ -523,7 +523,7 @@ router.get('/sep24/assets', (_req, res) => {
 
 /**
  * @openapi
- * /api/anchors/sep24/deposit:
+ * /api/anchor/sep24/deposit:
  *   post:
  *     tags: [Anchors]
  *     summary: Start a SEP-24 wallet deposit (no campaign contribution)
@@ -658,7 +658,7 @@ router.post('/sep24/deposit', requireAuth, async (req, res) => {
 
 /**
  * @openapi
- * /api/anchors/deposits/{id}:
+ * /api/anchor/deposits/{id}:
  *   get:
  *     tags: [Anchors]
  *     summary: Get an anchor deposit session and sync its status with the anchor

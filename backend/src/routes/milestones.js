@@ -99,7 +99,7 @@ async function setCampaignStatusFromMilestoneProgress(client, campaignId) {
 
 /**
  * @openapi
- * /milestones/campaign/{campaignId}:
+ * /api/milestones/campaign/{campaignId}:
  *   get:
  *     summary: List milestones for a campaign
  *     description: Returns all milestones for the given campaign, ordered by sort_order then created_at.
@@ -140,7 +140,7 @@ router.get('/campaign/:campaignId', async (req, res) => {
 
 /**
  * @openapi
- * /milestones:
+ * /api/milestones:
  *   post:
  *     summary: Create a milestone
  *     description: |
@@ -256,7 +256,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 /**
  * @openapi
- * /milestones/{id}/submit:
+ * /api/milestones/{id}/submit:
  *   post:
  *     summary: Submit milestone evidence
  *     description: |
@@ -382,7 +382,7 @@ router.post('/:id/submit', requireAuth, async (req, res) => {
 
 /**
  * @openapi
- * /milestones/{id}/reject:
+ * /api/milestones/{id}/reject:
  *   post:
  *     summary: Reject a submitted milestone
  *     description: |
@@ -787,7 +787,7 @@ const approveMilestoneReleaseHandler = async (req, res) => {
 
 /**
  * @openapi
- * /milestones/{id}/release:
+ * /api/milestones/{id}/release:
  *   post:
  *     summary: Approve and release a milestone payout
  *     description: |
@@ -849,7 +849,7 @@ const approveMilestoneReleaseHandler = async (req, res) => {
  */
 /**
  * @openapi
- * /milestones/{id}/approve:
+ * /api/milestones/{id}/approve:
  *   post:
  *     summary: Deprecated alias of POST /milestones/{id}/release
  *     deprecated: true
