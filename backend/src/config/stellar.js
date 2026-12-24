@@ -66,6 +66,27 @@ if (process.env.NGN_ISSUER) {
 
 Object.assign(configuredAssets, buildExtraAssets());
 
+/**
+ * Look up a configured asset by code. Throws a descriptive error when the
+ * code is not in `configuredAssets`, instead of returning `undefined` and
+ * causing a silent failure downstream.
+ *
+ * @param {string} code  Asset code, e.g. 'USDC', 'XLM', 'NGN'.
+ * @returns {{ type: string, issuer?: string }}
+ */
+function getConfiguredAsset(code) {
+  const asset = configuredAssets[code];
+  if (!asset) {
+    const supported = Object.keys(configuredAssets).join(', ');
+    throw new Error(
+      `Unsupported Stellar asset "${code}". ` +
+      `Configured assets: ${supported}. ` +
+      `Add it via STELLAR_EXTRA_ASSETS or NGN_ISSUER in your environment.`
+    );
+  }
+  return asset;
+}
+
 module.exports = {
   server,
   networkPassphrase,
@@ -74,4 +95,5 @@ module.exports = {
   configuredAssets,
   assetTypeForCode,
   buildExtraAssets,
+  getConfiguredAsset,
 };

@@ -285,7 +285,7 @@ for (const [label, body, message] of INVALID_PREFERENCES) {
       .set('Authorization', tokenFor(ALICE))
       .send(body);
     assert.equal(res.status, 400);
-    assert.match(res.body.error, message);
+    assert.match(res.body.error.message, message);
     assert.equal(prefs.size, 0);
   });
 }

@@ -266,6 +266,12 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 | `PATCH` | `/api/admin/users/:id/demote` | Super admin | |
 | `GET` | `/api/admin/audit-log` | Admin | `limit` max 100; pass `pagination.next_before_id` as `before_id` for the next page |
 | `GET` | `/api/admin/milestones` | Admin | |
+| `GET` | `/api/admin/security/lockouts` | Admin | Active login lockouts |
+| `GET` | `/api/admin/security/auth-events` | Admin | Login audit trail; supports event type, email, limit, and cursor filters |
+| `POST` | `/api/admin/security/lockouts/unlock` | Admin | Body `{ email, note? }` |
+| `GET` | `/api/admin/security/api-keys/:id/usage` | Admin | API-key usage audit; supports outcome and cursor filters |
+| `GET` | `/api/admin/refund-queue` | Admin | Pending refunds with SLA tracking |
+| `GET` | `/api/admin/disputes` | Admin | Paginated dispute list |
 
 ### Developer: API keys and webhooks
 
@@ -273,7 +279,9 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/api-keys` | User | |
 | `POST` | `/api/api-keys` | User | Raw key is returned once |
+| `POST` | `/api/api-keys/:id/rotate` | User | Rotate a key; the replacement secret is returned once |
 | `DELETE` | `/api/api-keys/:id` | User | |
+| `GET` | `/api/api-keys/:id/usage` | User | Usage audit for the authenticated user's key |
 | `GET` | `/api/webhooks` | User | |
 | `POST` | `/api/webhooks` | User | |
 | `DELETE` | `/api/webhooks/:id` | User | |
@@ -287,6 +295,8 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/notifications` | User | |
 | `PATCH` | `/api/notifications/read-all` | User | |
+| `GET` | `/api/notifications/preferences` | User | |
+| `PUT` | `/api/notifications/preferences` | User | Replace notification preferences |
 | `PATCH` | `/api/notifications/:id/read` | User | |
 
 ### Platform
@@ -305,6 +315,36 @@ Deprecated aliases still respond but will be removed; new integrations must use 
   router) were undocumented duplicates of `/api/auth/*`. No client used them, so they have been removed. Use `/api/auth/*`.
 
 ## Endpoint details
+
+### Campaign member roles and permissions
+
+Campaign membership uses the `campaign_members` table. Accepted members have one
+of these roles:
+
+| Capability | Owner | Platform admin | Editor (`manager`) | Viewer |
+| --- | --- | --- | --- | --- |
+| Create campaign updates | Yes | Yes | Yes | No |
+| Create milestones or upload a cover image | Yes | Yes | No | No |
+| Invite members or change member roles | Yes | Yes | No | No |
+| Remove another member | Yes | Yes | No | No |
+| Leave the campaign | Yes | Yes | Yes | Yes |
+
+Campaign creators are treated as implicit owners. Platform admins bypass the
+campaign member check and receive owner-level access. The `manager` API role is
+the editor role described above; `viewer` is read-only.
+
+Member management endpoints:
+
+- `POST /api/campaigns/:id/members` — owner only; invite an email with `owner`,
+  `manager`, or `viewer` as the role.
+- `GET /api/campaigns/:id/members` — owner only; list accepted and pending
+  members.
+- `PATCH /api/campaigns/:id/members/:userId` — owner only; change a member's
+  role.
+- `DELETE /api/campaigns/:id/members/:userId` — owner/admin can remove another
+  member; any member can remove themselves.
+- `POST /api/campaigns/:id/members/accept` — authenticated; accept an invitation
+  with its token.
 
 ### `GET /api/users/me`
 

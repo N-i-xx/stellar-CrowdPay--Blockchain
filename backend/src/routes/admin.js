@@ -4,6 +4,7 @@ const db = require('../config/database');
 const logger = require('../config/logger');
 const { requireAuth, requireAdmin, requireSuperAdmin } = require('../middleware/auth');
 const { reconcileSingleCampaign } = require('../services/reconciliation');
+const { backfillContributions, resetBackfillProgress } = require('../services/contributionBackfill');
 const cache = require('../utils/cache');
 const { getRequestContext } = require('../middleware/requestContext');
 const { sendErrorResponse } = require('../middleware/errorHandler');
@@ -12,6 +13,352 @@ const { listApiKeyUsage, OUTCOMES: API_KEY_USAGE_OUTCOMES } = require('../servic
 
 // Per-route JSON body limit for admin payloads (tighter than the global limit).
 const adminJsonParser = express.json({ limit: '10kb' });
+
+/**
+ * @openapi
+ * /api/admin/stats:
+ *   get:
+ *     tags: [Admin]
+ *     summary: Get platform statistics
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "Platform user, campaign, and contribution totals" }
+ *       401: { description: Authentication required }
+ *       403: { description: Admin access required }
+ * /api/admin/metrics/db-pool:
+ *   get:
+ *     tags: [Admin]
+ *     summary: Get database connection-pool metrics
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: Pool total, idle, and waiting counts }
+ *       403: { description: Admin access required }
+ * /api/admin/campaigns:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List campaigns for administration
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: status
+ *         schema: { type: string }
+ *       - in: query
+ *         name: include_deleted
+ *         schema: { type: boolean }
+ *     responses:
+ *       200: { description: Campaign list }
+ *       403: { description: Admin access required }
+ * /api/admin/campaigns/deleted:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List deleted campaigns
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: Deleted campaign list }
+ *       403: { description: Admin access required }
+ * /api/admin/campaigns/{id}/suspend:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Suspend a campaign
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               reason: { type: string }
+ *     responses:
+ *       200: { description: Campaign suspended }
+ *       403: { description: Admin access required }
+ *       404: { description: Campaign not found }
+ * /api/admin/campaigns/{id}/restore:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Restore a suspended or deleted campaign
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Campaign restored }
+ *       400: { description: Campaign is not suspended or deleted }
+ *       404: { description: Campaign not found }
+ * /api/admin/campaigns/{id}:
+ *   delete:
+ *     tags: [Admin]
+ *     summary: Soft-delete a campaign
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               reason: { type: string }
+ *     responses:
+ *       200: { description: Campaign archived }
+ *       404: { description: Campaign not found }
+ * /api/admin/campaigns/{id}/feature:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Feature a campaign
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               note: { type: string }
+ *     responses:
+ *       200: { description: Campaign featured }
+ *       404: { description: Campaign not found }
+ * /api/admin/campaigns/{id}/unfeature:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Remove featured status from a campaign
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Campaign unfeatured }
+ *       404: { description: Campaign not found }
+ * /api/admin/users:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List users for administration
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: include_banned
+ *         schema: { type: boolean }
+ *     responses:
+ *       200: { description: User list }
+ *       403: { description: Admin access required }
+ * /api/admin/users/{id}/ban:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Ban a user
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [reason]
+ *             properties:
+ *               reason: { type: string }
+ *     responses:
+ *       200: { description: User banned }
+ *       400: { description: Reason required or user already banned }
+ *       404: { description: User not found }
+ * /api/admin/users/{id}/unban:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Unban a user
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: User unbanned }
+ *       400: { description: User is not banned }
+ *       404: { description: User not found }
+ * /api/admin/security/lockouts:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List active login lockouts
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: Active lockouts }
+ *       403: { description: Admin access required }
+ * /api/admin/security/auth-events:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List authentication audit events
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: event_type
+ *         schema: { type: string }
+ *       - in: query
+ *         name: email
+ *         schema: { type: string, format: email }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 100 }
+ *       - in: query
+ *         name: before_id
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200: { description: Paginated authentication events }
+ *       400: { description: Invalid query parameter }
+ * /api/admin/security/lockouts/unlock:
+ *   post:
+ *     tags: [Admin]
+ *     summary: Unlock a login account
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email]
+ *             properties:
+ *               email: { type: string, format: email }
+ *               note: { type: string, maxLength: 500 }
+ *     responses:
+ *       200: { description: Login lockout cleared }
+ *       400: { description: Invalid email or note }
+ *       404: { description: No active lockout }
+ * /api/admin/security/api-keys/{id}/usage:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List usage for an API key
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *       - in: query
+ *         name: outcome
+ *         schema: { type: string }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 100 }
+ *       - in: query
+ *         name: before_id
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200: { description: Paginated API-key usage }
+ *       400: { description: Invalid API-key ID or query parameter }
+ *       404: { description: API key not found }
+ * /api/admin/audit-log:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List admin action audit events
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 100 }
+ *       - in: query
+ *         name: offset
+ *         schema: { type: integer, minimum: 0 }
+ *       - in: query
+ *         name: before_id
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Paginated admin actions }
+ *       400: { description: Invalid pagination parameter }
+ * /api/admin/users/{id}/promote:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Promote a user to admin
+ *     description: Requires super-admin privileges.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: User promoted }
+ *       403: { description: Super-admin access required }
+ *       404: { description: User not found }
+ * /api/admin/users/{id}/demote:
+ *   patch:
+ *     tags: [Admin]
+ *     summary: Demote an admin to a regular user
+ *     description: Requires super-admin privileges; self-demotion and demoting the last admin are blocked.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: User demoted }
+ *       403: { description: Super-admin access required or self-demotion blocked }
+ *       404: { description: User not found }
+ *       409: { description: Cannot demote the last admin }
+ * /api/admin/milestones:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List milestones
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: status
+ *         schema: { type: string, enum: [pending, approved, released] }
+ *     responses:
+ *       200: { description: Milestone list }
+ *       400: { description: Invalid status }
+ * /api/admin/campaigns/{id}/reconcile:
+ *   post:
+ *     tags: [Admin]
+ *     summary: Reconcile a campaign's raised amount with the ledger
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Reconciliation result }
+ *       404: { description: Campaign not found }
+ * /api/admin/refund-queue:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List pending refunds
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: status
+ *         schema: { type: string }
+ *       - in: query
+ *         name: overdue_only
+ *         schema: { type: boolean }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 200 }
+ *       - in: query
+ *         name: offset
+ *         schema: { type: integer, minimum: 0 }
+ *     responses:
+ *       200: { description: Paginated refund queue }
+ */
 
 router.use(requireAuth);
 router.use(requireAdmin);
@@ -979,7 +1326,93 @@ router.get('/disputes', async (req, res) => {
     });
   } catch (err) {
     logger.error('Error fetching admin disputes', { error: err.message });
-    res.status(500).json({ error: 'Failed to fetch disputes' });
+    sendErrorResponse(res, 500, 'Failed to fetch disputes');
+  }
+});
+
+/**
+ * GET /api/admin/backfill/status
+ * Inspect the current state of the contribution backfill job: progress
+ * cursor, counts from the audit table, and how many stellar_transactions
+ * still lack a linked contribution.
+ */
+router.get('/backfill/status', async (req, res) => {
+  try {
+    const { rows: progressRows } = await db.query(
+      `SELECT job, last_created_at, last_tx_hash, processed, updated_at
+       FROM contribution_backfill_progress
+       WHERE job = 'contributions'`
+    );
+
+    const { rows: auditRows } = await db.query(
+      `SELECT action, COUNT(*) AS count
+       FROM contribution_backfill_audit
+       GROUP BY action`
+    );
+
+    const { rows: pendingRows } = await db.query(
+      `SELECT COUNT(*) AS count
+       FROM stellar_transactions st
+       WHERE st.kind = 'contribution'
+         AND st.tx_hash IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM contributions c WHERE c.tx_hash = st.tx_hash
+         )`
+    );
+
+    const auditSummary = {};
+    for (const row of auditRows) {
+      auditSummary[row.action] = parseInt(row.count, 10);
+    }
+
+    res.json({
+      progress: progressRows[0] || null,
+      audit: auditSummary,
+      pending_transactions: parseInt(pendingRows[0].count, 10),
+    });
+  } catch (err) {
+    logger.error('Error fetching backfill status', { error: err.message });
+    sendErrorResponse(res, 500, 'Failed to fetch backfill status');
+  }
+});
+
+/**
+ * POST /api/admin/backfill/replay
+ * Replay (re-run) the contribution backfill for failed or skipped
+ * stellar_transactions. Accepts an optional JSON body:
+ *   { batch_size?: number, dry_run?: boolean, resume?: boolean }
+ * Defaults: dry_run=false, resume=true, batch_size=500.
+ */
+router.post('/backfill/replay', adminJsonParser, requireSuperAdmin, async (req, res) => {
+  const { batch_size, dry_run = false, resume = true } = req.body || {};
+
+  const batchSize = batch_size !== undefined ? parseInt(batch_size, 10) : undefined;
+  if (batch_size !== undefined && (!Number.isInteger(batchSize) || batchSize <= 0)) {
+    return sendErrorResponse(res, 400, 'batch_size must be a positive integer');
+  }
+
+  try {
+    await logAdminAction(req.user.userId, 'backfill_replay', 'contributions', null, {
+      dry_run,
+      resume,
+      batch_size: batchSize,
+    }, req);
+
+    const result = await backfillContributions({
+      dryRun: dry_run,
+      batchSize: batchSize || undefined,
+      resume,
+    });
+
+    logger.info('Contribution backfill replay completed', {
+      adminId: req.user.userId,
+      ...result,
+    });
+
+    res.json({ message: dry_run ? 'Dry run completed' : 'Backfill replay completed', result });
+  } catch (err) {
+    logger.error('Error during backfill replay', { error: err.message });
+    sendErrorResponse(res, 500, 'Failed to replay backfill');
   }
 });
 

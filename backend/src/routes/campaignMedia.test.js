@@ -19,10 +19,23 @@ process.env.USDC_ISSUER = process.env.USDC_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DP
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 const CREATOR = 'user-creator';
 
-// Minimal valid-looking file headers.
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60)]);
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(60)]);
-const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(52)]);
+// Minimal well-formed files: signature, body, and the trailer each format
+// requires (#560). `padding` grows the body for the size-limit tests.
+function jpeg(padding = 60) {
+  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(padding), Buffer.from([0xff, 0xd9])]);
+}
+function png(padding = 60) {
+  const iend = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(padding), iend]);
+}
+function webp(padding = 52) {
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(4 + 4 + padding);
+  return Buffer.concat([Buffer.from('RIFF'), size, Buffer.from('WEBPVP8 '), Buffer.alloc(padding)]);
+}
+const JPEG = jpeg();
+const PNG = png();
+const WEBP = webp();
 const HTML = Buffer.from('<!doctype html><script>alert(document.cookie)</script>');
 
 // ------------------------------------------------------------ image sniffing
@@ -85,7 +98,7 @@ test('uploadCampaignCoverImage names the object after the verified type, not the
     }
   }
   assert.equal(sent.length, 1);
-  assert.match(sent[0].Key, new RegExp(`^campaigns/${CAMPAIGN}/\\d+-[0-9a-f]{16}\\.png$`));
+  assert.match(sent[0].Key, new RegExp(`^campaigns/${CAMPAIGN}/cover/\\d+-[0-9a-f]{16}\\.png$`));
   assert.equal(sent[0].ContentType, 'image/png');
   assert.equal(sent[0].Bucket, 'covers');
 });
@@ -95,6 +108,7 @@ test('uploadCampaignCoverImage names the object after the verified type, not the
 function buildCampaignsApp({ user, campaign = { id: CAMPAIGN, creator_id: CREATOR }, member = null, uploadImpl } = {}) {
   const uploads = [];
   const updates = [];
+  const deletes = [];
   const queryImpl = async (text, params) => {
     if (text.includes('FROM campaign_members')) return { rows: member ? [member] : [] };
     if (text.includes('UPDATE campaigns SET cover_image_url')) {
@@ -133,6 +147,10 @@ function buildCampaignsApp({ user, campaign = { id: CAMPAIGN, creator_id: CREATO
         if (uploadImpl) return uploadImpl(id, file);
         return `https://cdn.example/campaigns/${id}/cover.png`;
       },
+      deleteStoredObjectByUrl: async (url, id) => {
+        deletes.push({ url, id });
+        return true;
+      },
     },
     '../middleware/auth': {
       requireAuth: (req, res, next) => {
@@ -150,7 +168,7 @@ function buildCampaignsApp({ user, campaign = { id: CAMPAIGN, creator_id: CREATO
   const app = express();
   app.use(express.json());
   app.use('/api/campaigns', router);
-  return { app, uploads, updates };
+  return { app, uploads, updates, deletes };
 }
 
 function upload(app, buffer, { filename = 'cover.png', contentType = 'image/png', field = 'cover_image' } = {}) {
@@ -202,14 +220,14 @@ test('cover upload rejects a file whose bytes do not match its declared image ty
 
 test('cover upload enforces the 5 MB limit', async () => {
   const { app, uploads } = buildCampaignsApp({ user: creator });
-  const tooBig = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]);
+  const tooBig = png(5 * 1024 * 1024);
   const res = await upload(app, tooBig);
   assert.equal(res.status, 422);
   assert.match(JSON.stringify(res.body), /too large/i);
   assert.equal(uploads.length, 0);
 
   const fresh = buildCampaignsApp({ user: creator });
-  const justUnder = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024 - PNG.length - 1)]);
+  const justUnder = png(5 * 1024 * 1024 - PNG.length + 60 - 1);
   const ok = await upload(fresh.app, justUnder);
   assert.equal(ok.status, 200, `just under 5 MB is allowed: ${JSON.stringify(ok.body)}`);
 });
@@ -414,4 +432,51 @@ test('anyone can read updates; listing is not gated on authentication', async ()
   const res = await request(app).get(base);
   assert.equal(res.status, 200);
   assert.ok(Array.isArray(res.body.updates));
+});
+
+// ------------------------------------------------- #560 / #561 hardening
+
+const { isWellFormedImage } = require('../utils/imageType');
+
+test('isWellFormedImage requires the format trailer and rejects polyglots (#560)', () => {
+  assert.equal(isWellFormedImage(JPEG, 'image/jpeg'), true);
+  assert.equal(isWellFormedImage(PNG, 'image/png'), true);
+  assert.equal(isWellFormedImage(WEBP, 'image/webp'), true);
+  // Signature only, no trailer.
+  assert.equal(isWellFormedImage(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60)]), 'image/jpeg'), false);
+  assert.equal(isWellFormedImage(Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(60)]), 'image/png'), false);
+  // WEBP whose RIFF length does not match the file.
+  const truncated = WEBP.subarray(0, WEBP.length - 4);
+  assert.equal(isWellFormedImage(truncated, 'image/webp'), false);
+  // A valid PNG that also carries markup (image/HTML polyglot).
+  const polyglot = Buffer.concat([PNG.subarray(0, 8), Buffer.from('<script>alert(1)</script>'), PNG.subarray(8)]);
+  assert.equal(isWellFormedImage(polyglot, 'image/png'), false);
+  // Declared type must match the bytes.
+  assert.equal(isWellFormedImage(JPEG, 'image/png'), false);
+});
+
+test('cover upload rejects a polyglot with 422 before storage (#560)', async () => {
+  const { app, uploads } = buildCampaignsApp({ user: creator });
+  const polyglot = Buffer.concat([PNG.subarray(0, 8), Buffer.from('<svg onload=alert(1)>'), PNG.subarray(8)]);
+  const res = await upload(app, polyglot);
+  assert.equal(res.status, 422);
+  assert.equal(uploads.length, 0);
+});
+
+test('replacing a cover image deletes the previous object (#561)', async () => {
+  const previous = `https://cdn.example/campaigns/${CAMPAIGN}/cover/old.png`;
+  const { app, deletes } = buildCampaignsApp({
+    user: creator,
+    campaign: { id: CAMPAIGN, creator_id: CREATOR, cover_image_url: previous },
+  });
+  const res = await upload(app, PNG);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(deletes, [{ url: previous, id: CAMPAIGN }]);
+});
+
+test('first cover upload deletes nothing (#561)', async () => {
+  const { app, deletes } = buildCampaignsApp({ user: creator });
+  const res = await upload(app, PNG);
+  assert.equal(res.status, 200);
+  assert.deepEqual(deletes, []);
 });

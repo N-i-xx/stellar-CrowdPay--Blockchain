@@ -74,7 +74,7 @@ const isTest = process.env.NODE_ENV === 'test';
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: isTest ? 100000 : 10,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -82,7 +82,7 @@ const registerLimiter = rateLimit({
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isTest ? 100000 : 20,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -333,9 +333,7 @@ router.post('/register', registerLimiter, registerValidation, validateRequest, a
    *         content:
    *           application/json:
    *             schema:
-   *               type: object
-   *               properties:
-   *                 error: { type: string }
+   *               $ref: '#/components/schemas/ApiErrorResponse'
    */
   const { email, password, name, role } = req.body;
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -468,9 +466,7 @@ router.post('/login', loginLimiter, loginValidation, validateRequest, asyncHandl
    *         content:
    *           application/json:
    *             schema:
-   *               type: object
-   *               properties:
-   *                 error: { type: string }
+   *               $ref: '#/components/schemas/ApiErrorResponse'
    */
   const { email, password } = req.body;
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -556,17 +552,13 @@ router.post('/login', loginLimiter, loginValidation, validateRequest, asyncHandl
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  *       403:
  *         description: The account is suspended
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  */
 router.post('/refresh', asyncHandler(async (req, res) => {
   const token = req.cookies?.[REFRESH_TOKEN_COOKIE_NAME];
@@ -672,7 +664,7 @@ const RESEND_COOLDOWN_MS = 60 * 1000; // 1 minute between resend attempts
 const resendVerificationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: isTest ? 100000 : 5,
-  message: { error: 'Too many verification requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many verification requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -836,9 +828,7 @@ router.post('/resend-verification', resendVerificationLimiter, requireAuth, asyn
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  *       429:
  *         description: Too many requests
  */
@@ -919,9 +909,7 @@ router.post(
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               properties:
- *                 error: { type: string }
+ *               $ref: '#/components/schemas/ApiErrorResponse'
  *       429:
  *         description: Too many requests
  */

@@ -19,13 +19,14 @@ const { queueFailedCampaignRefunds } = require('../services/campaignStatusAction
 const { provisionCampaignContracts } = require('../services/sorobanService');
 const { isValidContractId, isSorobanEnabled } = require('../services/sorobanService');
 const { sendEmailSafe } = require('../services/emailService');
-const { uploadCampaignCoverImage } = require('../services/storage');
-const { sniffImageType } = require('../utils/imageType');
+const { uploadCampaignCoverImage, deleteStoredObjectByUrl } = require('../services/storage');
+const { isWellFormedImage } = require('../utils/imageType');
 const { isKycRequiredForCampaigns } = require('../services/kycProvider');
 const { listCreatorCampaigns } = require('../services/userDashboardService');
 const { encryptSecret } = require('../services/walletService');
 const {
   createCampaignValidation,
+  updateCampaignValidation,
   getCampaignsValidation,
   validateRequest,
 } = require('../middleware/validation');
@@ -182,7 +183,7 @@ const isTest = process.env.NODE_ENV === 'test';
 const publicReadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: isTest ? 100000 : 60,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -310,13 +311,6 @@ router.get('/', getCampaignsValidation, validateRequest, asyncHandler(async (req
   if (category) {
     params.push(category);
     filters.push(`c.category = $${params.length}`);
-  }
-  if (search) {
-    const escaped = String(search).replace(/[%_\\]/g, '\\$&');
-    params.push(`%${escaped}%`);
-    filters.push(
-      `(c.title ILIKE $${params.length} OR COALESCE(c.description, '') ILIKE $${params.length})`
-    );
   }
 
   // Keyset (cursor) pagination for the hot sorts: a page is an index range
@@ -684,16 +678,19 @@ router.get('/:id', asyncHandler(async (req, res) => {
 
 // Embeddable campaign widget data (public, with permissive CORS)
 router.get('/:id/embed', asyncHandler(async (req, res) => {
-  // Allow this endpoint to be accessed from any origin for embedding
+  // Public, read-only, credential-free: safe to allow any origin for embedding
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Methods', 'GET');
   res.header('Access-Control-Allow-Headers', 'Content-Type');
+  res.header('Cache-Control', 'public, max-age=30');
+  res.header('X-Content-Type-Options', 'nosniff');
 
-  const campaignId = parseInt(req.params.id, 10);
+  const campaignId = req.params.id;
   const { rows } = await db.query(
     `SELECT id, title, description, target_amount, raised_amount, asset_type, status,
             (SELECT COUNT(*)::int FROM contributions c WHERE c.campaign_id = campaigns.id) AS backer_count
-     FROM campaigns WHERE id = $1 AND ${NOT_DELETED}`,
+     FROM campaigns
+     WHERE id = $1 AND ${NOT_DELETED} AND status NOT IN ('draft', 'suspended')`,
     [campaignId]
   );
   if (!rows.length) return sendErrorResponse(res, 404, 'Campaign not found');
@@ -712,6 +709,7 @@ router.get('/:id/embed', asyncHandler(async (req, res) => {
     asset_type: campaign.asset_type,
     status: campaign.status,
     backer_count: campaign.backer_count,
+    contributor_count: campaign.backer_count,
     progress_percentage: Math.round(pct * 10) / 10,
     contribution_url: `${process.env.FRONTEND_URL || 'http://localhost:5173'}/campaigns/${campaign.id}`,
   });
@@ -1075,8 +1073,72 @@ router.post('/', requireAuth, requireRole('creator', 'admin'), idempotency, crea
   res.status(201).json(campaign);
 }));
 
+/**
+ * @openapi
+ * /api/campaigns/{id}:
+ *   patch:
+ *     tags: [Campaigns]
+ *     summary: Update an active campaign
+ *     description: Updates one or more of title, description, deadline, escrow contract ID, and milestones contract ID. JSON bodies are limited to 10 KB.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             minProperties: 1
+ *             additionalProperties: false
+ *             properties:
+ *               title:
+ *                 type: string
+ *                 maxLength: 100
+ *               description:
+ *                 type: string
+ *                 maxLength: 1000
+ *               deadline:
+ *                 type: string
+ *                 description: ISO 8601 date or date-time; must not be in the past
+ *                 nullable: true
+ *               escrow_contract_id:
+ *                 type: string
+ *                 maxLength: 56
+ *                 nullable: true
+ *               milestones_contract_id:
+ *                 type: string
+ *                 maxLength: 56
+ *                 nullable: true
+ *     responses:
+ *       200:
+ *         description: Updated campaign
+ *       400:
+ *         description: Invalid campaign ID or update body
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Caller cannot edit this campaign
+ *       404:
+ *         description: Campaign not found
+ *       422:
+ *         description: Campaign state does not allow updates
+ */
 // PATCH /campaigns/:id - Update campaign (title, description, deadline)
-router.patch('/:id', campaignBodyParser, requireAuth, requireCampaignMember('owner', 'manager'), asyncHandler(async (req, res) => {
+router.patch(
+  '/:id',
+  campaignBodyParser,
+  requireAuth,
+  updateCampaignValidation,
+  validateRequest,
+  requireCampaignMember('owner', 'manager'),
+  asyncHandler(async (req, res) => {
   const campaignId = req.params.id;
   const { title, description, deadline, escrow_contract_id, milestones_contract_id } = req.body;
 
@@ -1203,7 +1265,8 @@ router.patch('/:id', campaignBodyParser, requireAuth, requireCampaignMember('own
   }
 
   res.json(updatedRows[0]);
-}));
+  })
+);
 
 router.post(
   '/:id/cover-image',
@@ -1225,19 +1288,30 @@ router.post(
         cover_image: 'No image uploaded',
       });
     }
-    // The declared Content-Type passed the filter; the bytes must agree.
-    if (sniffImageType(req.file.buffer) !== req.file.mimetype) {
+    // The declared Content-Type passed the filter; the bytes must agree and
+    // the file must be a complete image, not a polyglot (#560).
+    if (!isWellFormedImage(req.file.buffer, req.file.mimetype)) {
       return sendErrorResponse(res, 422, 'File content does not match its image type', {
         cover_image: 'File is not a valid JPG, PNG or WEBP image',
       });
     }
 
     try {
+      const { rows: previousRows } = await db.query(
+        'SELECT cover_image_url FROM campaigns WHERE id = $1',
+        [req.params.id]
+      );
       const coverImageUrl = await uploadCampaignCoverImage(req.params.id, req.file);
       const { rows: updatedRows } = await db.query(
         'UPDATE campaigns SET cover_image_url = $1 WHERE id = $2 RETURNING *',
         [coverImageUrl, req.params.id]
       );
+      // The replaced image is now orphaned (#561). Best effort: a failed
+      // delete leaves an object for the periodic sweep, never a failed request.
+      const previousUrl = previousRows[0] && previousRows[0].cover_image_url;
+      if (previousUrl && previousUrl !== coverImageUrl) {
+        deleteStoredObjectByUrl(previousUrl, req.params.id).catch(() => {});
+      }
       res.json(updatedRows[0]);
     } catch (err) {
       return sendErrorResponse(res, 500, 'Could not upload campaign cover image');
@@ -1434,9 +1508,9 @@ router.post('/:id/members/accept', requireAuth, asyncHandler(async (req, res) =>
     );
 
     if (!existing.length) {
-      return res.status(404).json({ error: 'Invalid invitation token' });
+      return sendErrorResponse(res, 404, 'Invalid invitation token');
     }
-    return res.status(409).json({ error: 'Invitation already accepted' });
+    return sendErrorResponse(res, 409, 'Invitation already accepted');
   }
 
   res.json(rows[0]);

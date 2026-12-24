@@ -352,3 +352,122 @@ test('GET /audit-log: rejects malformed UUID and pagination bounds', async () =>
   assert.equal(fractionalLimit.status, 400);
   assert.equal(queryCount, 0);
 });
+
+// ---------------------------------------------------------------------------
+// Backfill inspect / replay endpoints (issue #531)
+// ---------------------------------------------------------------------------
+
+function buildBackfillApp({ backfillResult = {}, backfillError = null, isSuperAdmin = true } = {}) {
+  const app = buildAdminApp({
+    isAdmin: true,
+    isSuperAdmin,
+    queryImpl: async (text) => {
+      if (text.includes('FROM contribution_backfill_progress')) {
+        return { rows: [{ job: 'contributions', last_created_at: '2026-09-24T00:00:00Z', last_tx_hash: 'tx-9', processed: 10, updated_at: '2026-09-24T01:00:00Z' }] };
+      }
+      if (text.includes('FROM contribution_backfill_audit')) {
+        return { rows: [{ action: 'restored', count: '8' }, { action: 'skipped', count: '2' }] };
+      }
+      if (text.includes('FROM stellar_transactions st') && text.includes('NOT EXISTS')) {
+        return { rows: [{ count: '3' }] };
+      }
+      if (text.includes('INSERT INTO admin_actions')) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  // Swap in a stub for the backfill service so the endpoint doesn't need a real DB
+  const backfillStub = backfillError
+    ? async () => { throw backfillError; }
+    : async () => backfillResult;
+
+  // Monkey-patch via proxyquire by rebuilding the router with the stub
+  const router = proxyquire('./admin', {
+    '../config/database': {
+      query: async (text) => {
+        if (text.includes('FROM contribution_backfill_progress')) {
+          return { rows: [{ job: 'contributions', last_created_at: '2026-09-24T00:00:00Z', last_tx_hash: 'tx-9', processed: 10, updated_at: '2026-09-24T01:00:00Z' }] };
+        }
+        if (text.includes('FROM contribution_backfill_audit')) {
+          return { rows: [{ action: 'restored', count: '8' }, { action: 'skipped', count: '2' }] };
+        }
+        if (text.includes('FROM stellar_transactions st') && text.includes('NOT EXISTS')) {
+          return { rows: [{ count: '3' }] };
+        }
+        if (text.includes('INSERT INTO admin_actions')) return { rows: [] };
+        return { rows: [] };
+      },
+      totalCount: 0,
+      idleCount: 0,
+      waitingCount: 0,
+    },
+    '../config/logger': { info: () => {}, error: () => {}, warn: () => {} },
+    '../services/reconciliation': { reconcileSingleCampaign: async () => ({}) },
+    '../services/contributionBackfill': {
+      backfillContributions: backfillStub,
+      resetBackfillProgress: async () => {},
+      DEFAULT_BATCH_SIZE: 500,
+    },
+    '../utils/cache': { invalidate: () => {}, invalidatePrefix: () => {} },
+    '../middleware/requestContext': { getRequestContext: () => null },
+    '../middleware/auth': {
+      requireAuth: (req, _res, next) => {
+        req.user = { userId: 'super-1', is_admin: true, is_super_admin: isSuperAdmin };
+        next();
+      },
+      requireAdmin: (_req, _res, next) => next(),
+      requireSuperAdmin: (req, res, next) => {
+        if (!req.user.is_super_admin) {
+          return res.status(403).json({ error: { message: 'Requires super-admin privileges' } });
+        }
+        next();
+      },
+    },
+  });
+
+  const freshApp = express();
+  freshApp.use(express.json());
+  freshApp.use('/api/admin', router);
+  return freshApp;
+}
+
+test('GET /backfill/status returns progress, audit summary, and pending count', async () => {
+  const app = buildBackfillApp();
+  const res = await request(app).get('/api/admin/backfill/status');
+  assert.equal(res.status, 200);
+  assert.ok(res.body.progress, 'progress should be present');
+  assert.equal(res.body.progress.job, 'contributions');
+  assert.deepEqual(res.body.audit, { restored: 8, skipped: 2 });
+  assert.equal(res.body.pending_transactions, 3);
+});
+
+test('POST /backfill/replay returns backfill result for super-admins', async () => {
+  const app = buildBackfillApp({ backfillResult: { scanned: 5, restored: 4, existing: 0, skipped: 1, batches: 1 } });
+  const res = await request(app).post('/api/admin/backfill/replay').send({ dry_run: false });
+  assert.equal(res.status, 200);
+  assert.match(res.body.message, /completed/i);
+  assert.equal(res.body.result.scanned, 5);
+  assert.equal(res.body.result.restored, 4);
+});
+
+test('POST /backfill/replay dry_run reports without writing', async () => {
+  const app = buildBackfillApp({ backfillResult: { scanned: 3, restored: 0, existing: 2, skipped: 1, batches: 1 } });
+  const res = await request(app).post('/api/admin/backfill/replay').send({ dry_run: true });
+  assert.equal(res.status, 200);
+  assert.match(res.body.message, /dry run/i);
+});
+
+test('POST /backfill/replay rejects invalid batch_size', async () => {
+  const app = buildBackfillApp();
+  const res = await request(app).post('/api/admin/backfill/replay').send({ batch_size: -5 });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /positive integer/i);
+});
+
+test('POST /backfill/replay is restricted to super-admins', async () => {
+  const app = buildBackfillApp({ isSuperAdmin: false });
+  const res = await request(app).post('/api/admin/backfill/replay').send({});
+  assert.equal(res.status, 403);
+});
