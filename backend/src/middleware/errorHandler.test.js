@@ -55,6 +55,7 @@ test('normalizeErrorResponse coerces legacy shapes into the envelope with a stat
   const app = buildApp((a) => {
     a.get('/string', (req, res) => res.status(409).json({ error: 'Already exists', detail: 'x' }));
     a.get('/nocode', (req, res) => res.status(403).json({ error: { message: 'Nope' } }));
+    a.get('/missing-message', (req, res) => res.status(403).json({ error: { code: 'FORBIDDEN' } }));
     a.get('/bare', (req, res) => res.status(400).json({ message: 'odd' }));
   });
 
@@ -63,6 +64,11 @@ test('normalizeErrorResponse coerces legacy shapes into the envelope with a stat
 
   const n = await request(app).get('/nocode');
   assert.deepEqual(n.body, { error: { code: 'FORBIDDEN', message: 'Nope' } });
+
+  const missingMessage = await request(app).get('/missing-message');
+  assert.deepEqual(missingMessage.body, {
+    error: { code: 'FORBIDDEN', message: 'Request failed' },
+  });
 
   const b = await request(app).get('/bare');
   assert.equal(b.body.error.code, 'BAD_REQUEST');

@@ -68,7 +68,18 @@ function toErrorEnvelope(status, body) {
     return { ...rest, error: { code, message: error } };
   }
   if (body && typeof body === 'object' && body.error && typeof body.error === 'object') {
-    if (body.error.code) return body;
+    if (body.error.code) {
+      return {
+        ...body,
+        error: {
+          code: typeof body.error.code === 'string' ? body.error.code : code,
+          message: typeof body.error.message === 'string' && body.error.message
+            ? body.error.message
+            : 'Request failed',
+          ...(body.error.fields !== undefined && { fields: body.error.fields }),
+        },
+      };
+    }
     return {
       ...body,
       error: {

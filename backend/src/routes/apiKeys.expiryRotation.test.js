@@ -73,6 +73,19 @@ test('invalid expires_in_days is rejected', async () => {
   }
 });
 
+test('privileged scopes return the standard error envelope to non-admin users', async () => {
+  const { app, session } = build();
+  const res = await request(app)
+    .post('/api/api-keys')
+    .set('Authorization', session)
+    .send({ scopes: ['full'] });
+  assert.equal(res.status, 403);
+  assert.deepEqual(res.body.error, {
+    code: 'FORBIDDEN',
+    message: 'The "full" and "developer" scopes require admin privileges',
+  });
+});
+
 test('rotate issues a replacement and keeps the old key working through the grace period', async () => {
   const { app, session, keys } = build();
   const created = await request(app).post('/api/api-keys').set('Authorization', session).send({ label: 'ci', scopes: ['read'] });

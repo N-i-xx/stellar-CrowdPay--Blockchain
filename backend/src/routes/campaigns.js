@@ -183,7 +183,7 @@ const isTest = process.env.NODE_ENV === 'test';
 const publicReadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: isTest ? 100000 : 60,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isTest,
@@ -1508,9 +1508,9 @@ router.post('/:id/members/accept', requireAuth, asyncHandler(async (req, res) =>
     );
 
     if (!existing.length) {
-      return res.status(404).json({ error: 'Invalid invitation token' });
+      return sendErrorResponse(res, 404, 'Invalid invitation token');
     }
-    return res.status(409).json({ error: 'Invitation already accepted' });
+    return sendErrorResponse(res, 409, 'Invitation already accepted');
   }
 
   res.json(rows[0]);

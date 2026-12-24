@@ -1325,7 +1325,7 @@ router.get('/disputes', async (req, res) => {
     });
   } catch (err) {
     logger.error('Error fetching admin disputes', { error: err.message });
-    return sendErrorResponse(res, 500, 'Failed to fetch disputes');
+    sendErrorResponse(res, 500, 'Failed to fetch disputes');
   }
 });
 

@@ -255,7 +255,7 @@ const globalApiLimiter = rateLimit({
   max: isTest ? 100000 : 100,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests, please try again later.' } },
   skip: (req) => {
     if (isTest) return true;
     const isPost = req.method === 'POST';
@@ -282,6 +282,25 @@ const openApiSpec = swaggerJsdoc({
       version: '1.0.0',
     },
     components: {
+      schemas: {
+        ApiErrorResponse: {
+          type: 'object',
+          required: ['error'],
+          properties: {
+            error: {
+              type: 'object',
+              required: ['code', 'message'],
+              properties: {
+                code: { type: 'string' },
+                message: { type: 'string' },
+                fields: { type: 'object', additionalProperties: true },
+              },
+            },
+            errors: { type: 'array', items: { type: 'object' } },
+          },
+          additionalProperties: true,
+        },
+      },
       securitySchemes: {
         bearerAuth: {
           type: 'http',

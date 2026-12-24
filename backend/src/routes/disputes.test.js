@@ -63,7 +63,7 @@ test('a second open dispute from the same contributor is a 409, not a new row', 
   const { app, statements } = buildApp({ openDispute: true });
   const res = await request(app).post(`/api/campaigns/${CAMPAIGN}/disputes`).send(BODY);
   assert.equal(res.status, 409);
-  assert.match(res.body.error, /already have an open dispute/);
+  assert.match(res.body.error.message, /already have an open dispute/);
   assert.equal(res.body.dispute_id, 'd-open');
   assert.ok(!statements.some((s) => s.includes('INSERT INTO disputes')));
 });
@@ -101,7 +101,7 @@ test('disputeCreateLimiter caps disputes per user, independently of IP', async (
   assert.equal((await raise('u1', '2.2.2.2')).status, 201);
   const third = await raise('u1', '3.3.3.3');
   assert.equal(third.status, 429, 'changing IP does not reset the per-user budget');
-  assert.equal(third.body.code, 'TOO_MANY_REQUESTS');
+  assert.equal(third.body.error.code, 'TOO_MANY_REQUESTS');
   assert.equal((await raise('u2', '1.1.1.1')).status, 201, 'other users are unaffected');
 });
 
