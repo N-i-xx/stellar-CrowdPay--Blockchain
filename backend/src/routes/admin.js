@@ -4,6 +4,7 @@ const db = require('../config/database');
 const logger = require('../config/logger');
 const { requireAuth, requireAdmin, requireSuperAdmin } = require('../middleware/auth');
 const { reconcileSingleCampaign } = require('../services/reconciliation');
+const { backfillContributions, resetBackfillProgress } = require('../services/contributionBackfill');
 const cache = require('../utils/cache');
 const { getRequestContext } = require('../middleware/requestContext');
 const { sendErrorResponse } = require('../middleware/errorHandler');
@@ -1326,6 +1327,92 @@ router.get('/disputes', async (req, res) => {
   } catch (err) {
     logger.error('Error fetching admin disputes', { error: err.message });
     sendErrorResponse(res, 500, 'Failed to fetch disputes');
+  }
+});
+
+/**
+ * GET /api/admin/backfill/status
+ * Inspect the current state of the contribution backfill job: progress
+ * cursor, counts from the audit table, and how many stellar_transactions
+ * still lack a linked contribution.
+ */
+router.get('/backfill/status', async (req, res) => {
+  try {
+    const { rows: progressRows } = await db.query(
+      `SELECT job, last_created_at, last_tx_hash, processed, updated_at
+       FROM contribution_backfill_progress
+       WHERE job = 'contributions'`
+    );
+
+    const { rows: auditRows } = await db.query(
+      `SELECT action, COUNT(*) AS count
+       FROM contribution_backfill_audit
+       GROUP BY action`
+    );
+
+    const { rows: pendingRows } = await db.query(
+      `SELECT COUNT(*) AS count
+       FROM stellar_transactions st
+       WHERE st.kind = 'contribution'
+         AND st.tx_hash IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM contributions c WHERE c.tx_hash = st.tx_hash
+         )`
+    );
+
+    const auditSummary = {};
+    for (const row of auditRows) {
+      auditSummary[row.action] = parseInt(row.count, 10);
+    }
+
+    res.json({
+      progress: progressRows[0] || null,
+      audit: auditSummary,
+      pending_transactions: parseInt(pendingRows[0].count, 10),
+    });
+  } catch (err) {
+    logger.error('Error fetching backfill status', { error: err.message });
+    sendErrorResponse(res, 500, 'Failed to fetch backfill status');
+  }
+});
+
+/**
+ * POST /api/admin/backfill/replay
+ * Replay (re-run) the contribution backfill for failed or skipped
+ * stellar_transactions. Accepts an optional JSON body:
+ *   { batch_size?: number, dry_run?: boolean, resume?: boolean }
+ * Defaults: dry_run=false, resume=true, batch_size=500.
+ */
+router.post('/backfill/replay', adminJsonParser, requireSuperAdmin, async (req, res) => {
+  const { batch_size, dry_run = false, resume = true } = req.body || {};
+
+  const batchSize = batch_size !== undefined ? parseInt(batch_size, 10) : undefined;
+  if (batch_size !== undefined && (!Number.isInteger(batchSize) || batchSize <= 0)) {
+    return sendErrorResponse(res, 400, 'batch_size must be a positive integer');
+  }
+
+  try {
+    await logAdminAction(req.user.userId, 'backfill_replay', 'contributions', null, {
+      dry_run,
+      resume,
+      batch_size: batchSize,
+    }, req);
+
+    const result = await backfillContributions({
+      dryRun: dry_run,
+      batchSize: batchSize || undefined,
+      resume,
+    });
+
+    logger.info('Contribution backfill replay completed', {
+      adminId: req.user.userId,
+      ...result,
+    });
+
+    res.json({ message: dry_run ? 'Dry run completed' : 'Backfill replay completed', result });
+  } catch (err) {
+    logger.error('Error during backfill replay', { error: err.message });
+    sendErrorResponse(res, 500, 'Failed to replay backfill');
   }
 });
 

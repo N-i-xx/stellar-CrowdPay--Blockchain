@@ -137,3 +137,137 @@ test('PATCH rejects terminal resolved_creator -> open', async () => {
   assert.equal(res.status, 409);
   assert.ok(!statements.some((s) => s.includes('UPDATE disputes')));
 });
+
+// ---------------------------------------------------------------------------
+// Dispute lifecycle: withdrawal freeze / unfreeze (issue #539)
+// ---------------------------------------------------------------------------
+
+/**
+ * Build an app that also tracks UPDATE withdrawal_requests statements so we can
+ * assert the freeze/unfreeze SQL runs at the right lifecycle points.
+ */
+function buildWithdrawalApp({ disputeStatus = 'open', insertError = null } = {}) {
+  const statements = [];
+  const db = {
+    async query(text, params) {
+      statements.push({ text, params });
+      if (text.includes('FROM disputes d') && text.includes('JOIN campaigns c')) {
+        return {
+          rows: [{
+            id: '11111111-1111-1111-1111-111111111111',
+            campaign_id: CAMPAIGN,
+            status: disputeStatus,
+            raised_by: 'backer-1',
+          }],
+        };
+      }
+      if (text.includes('FROM campaigns') && text.includes('title')) {
+        return { rows: [{ id: CAMPAIGN, creator_id: 'creator', title: 'C' }] };
+      }
+      if (text.includes('FROM contributions') && text.includes('sender_public_key IN')) {
+        return { rows: [{ id: 'ctr-1' }] };
+      }
+      if (text.includes("status IN ('open', 'under_review')")) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+    async connect() {
+      return {
+        async query(text, params) {
+          statements.push({ text, params });
+          if (text.includes('INSERT INTO disputes')) {
+            if (insertError) throw insertError;
+            return { rows: [{ id: 'd-new', campaign_id: CAMPAIGN }] };
+          }
+          if (text.includes('UPDATE disputes') && text.includes('SET status')) {
+            return {
+              rows: [{
+                id: '11111111-1111-1111-1111-111111111111',
+                campaign_id: CAMPAIGN,
+                status: disputeStatus,
+              }],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+
+  const router = proxyquire('./disputes', {
+    '../config/database': db,
+    '../middleware/auth': {
+      requireAuth: (req, _res, next) => {
+        req.user = { userId: 'backer-1' };
+        next();
+      },
+      requireRole: () => (_req, _res, next) => next(),
+    },
+    '../services/emailService': { sendEmailSafe: async () => {} },
+    '../config/logger': { info() {}, warn() {}, error() {} },
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api', router);
+  return { app, statements };
+}
+
+test('raising a dispute freezes pending withdrawals for the campaign', async () => {
+  const { app, statements } = buildWithdrawalApp();
+  const res = await request(app).post(`/api/campaigns/${CAMPAIGN}/disputes`).send(BODY);
+  assert.equal(res.status, 201);
+  const freeze = statements.find(
+    (s) => s.text.includes('UPDATE withdrawal_requests') && s.text.includes("status = 'on_hold'")
+  );
+  assert.ok(freeze, 'pending withdrawals should be frozen on dispute creation');
+  assert.ok(freeze.text.includes("status = 'pending'"), 'only pending withdrawals should be frozen');
+});
+
+test('resolving a dispute in favour of the creator unfreezes on_hold withdrawals', async () => {
+  const { app, statements } = buildWithdrawalApp({ disputeStatus: 'under_review' });
+  const res = await request(app)
+    .patch(`/api/disputes/11111111-1111-1111-1111-111111111111`)
+    .send({ status: 'resolved_creator', resolution_note: 'Campaign delivered' });
+  assert.equal(res.status, 200);
+  const unfreeze = statements.find(
+    (s) =>
+      s.text.includes('UPDATE withdrawal_requests') &&
+      s.text.includes("status = 'pending'") &&
+      s.text.includes("status = 'on_hold'")
+  );
+  assert.ok(unfreeze, 'on_hold withdrawals should be unfrozen when dispute closes');
+});
+
+test('closing a dispute (closed) also unfreezes on_hold withdrawals', async () => {
+  const { app, statements } = buildWithdrawalApp({ disputeStatus: 'under_review' });
+  const res = await request(app)
+    .patch(`/api/disputes/11111111-1111-1111-1111-111111111111`)
+    .send({ status: 'closed' });
+  assert.equal(res.status, 200);
+  const unfreeze = statements.find(
+    (s) =>
+      s.text.includes('UPDATE withdrawal_requests') &&
+      s.text.includes("status = 'pending'") &&
+      s.text.includes("status = 'on_hold'")
+  );
+  assert.ok(unfreeze, 'on_hold withdrawals should be unfrozen when dispute is closed');
+});
+
+test('withdrawals remain frozen while dispute is still under_review', async () => {
+  // Transition open -> under_review should NOT unfreeze withdrawals.
+  const { app, statements } = buildWithdrawalApp({ disputeStatus: 'open' });
+  const res = await request(app)
+    .patch(`/api/disputes/11111111-1111-1111-1111-111111111111`)
+    .send({ status: 'under_review' });
+  assert.equal(res.status, 200);
+  const unfreeze = statements.find(
+    (s) =>
+      s.text.includes('UPDATE withdrawal_requests') &&
+      s.text.includes("status = 'pending'") &&
+      s.text.includes("status = 'on_hold'")
+  );
+  assert.equal(unfreeze, undefined, 'withdrawals must stay frozen while dispute is not resolved');
+});
