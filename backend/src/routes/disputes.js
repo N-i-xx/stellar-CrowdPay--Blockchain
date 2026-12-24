@@ -32,10 +32,7 @@ function createDisputeCreateLimiter({
     legacyHeaders: false,
     skip,
     handler: (req, res, _next, options) =>
-      res.status(options.statusCode).json({
-        error: `Too many disputes raised; you can raise at most ${max} per hour.`,
-        code: 'TOO_MANY_REQUESTS',
-      }),
+      sendErrorResponse(res, options.statusCode, `Too many disputes raised; you can raise at most ${max} per hour.`, undefined, 'TOO_MANY_REQUESTS'),
   });
 }
 
@@ -53,7 +50,7 @@ async function logDisputeEvent(client, { disputeId, actorId, action, note }) {
 
 /**
  * @openapi
- * /campaigns/{id}/disputes:
+ * /api/campaigns/{id}/disputes:
  *   post:
  *     summary: Raise a dispute on a campaign
  *     description: >
@@ -150,7 +147,7 @@ router.post(
     [campaign.id, req.user.userId]
   );
   if (openRows.length) {
-    return res.status(409).json({ error: OPEN_DISPUTE_CONFLICT, dispute_id: openRows[0].id });
+    return sendErrorResponse(res, 409, OPEN_DISPUTE_CONFLICT, undefined, 'CONFLICT');
   }
 
   const client = await db.connect();
@@ -169,7 +166,7 @@ router.post(
       if (err.code === '23505') {
         // Lost a race with a concurrent request from the same contributor.
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: OPEN_DISPUTE_CONFLICT });
+        return sendErrorResponse(res, 409, OPEN_DISPUTE_CONFLICT, undefined, 'CONFLICT');
       }
       throw err;
     }
@@ -221,7 +218,7 @@ router.post(
 
 /**
  * @openapi
- * /campaigns/{id}/disputes:
+ * /api/campaigns/{id}/disputes:
  *   get:
  *     summary: List disputes for a campaign (admin only)
  *     tags:
@@ -273,7 +270,7 @@ router.get('/campaigns/:id/disputes', requireAuth, requireRole('admin'), async (
 
 /**
  * @openapi
- * /disputes/{id}:
+ * /api/disputes/{id}:
  *   patch:
  *     summary: Update dispute status and resolution note (admin only)
  *     description: >
@@ -468,7 +465,7 @@ router.patch(
 
 /**
  * @openapi
- * /disputes/{id}/events:
+ * /api/disputes/{id}/events:
  *   get:
  *     summary: Get the audit log for a dispute (admin only)
  *     tags:

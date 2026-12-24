@@ -26,6 +26,7 @@ const { listCreatorCampaigns } = require('../services/userDashboardService');
 const { encryptSecret } = require('../services/walletService');
 const {
   createCampaignValidation,
+  updateCampaignValidation,
   getCampaignsValidation,
   validateRequest,
 } = require('../middleware/validation');
@@ -685,7 +686,6 @@ router.get('/:id/embed', asyncHandler(async (req, res) => {
   res.header('X-Content-Type-Options', 'nosniff');
 
   const campaignId = req.params.id;
-  // Only expose publicly visible campaigns (not deleted, draft or suspended)
   const { rows } = await db.query(
     `SELECT id, title, description, target_amount, raised_amount, asset_type, status,
             (SELECT COUNT(*)::int FROM contributions c WHERE c.campaign_id = campaigns.id) AS backer_count
@@ -1073,8 +1073,72 @@ router.post('/', requireAuth, requireRole('creator', 'admin'), idempotency, crea
   res.status(201).json(campaign);
 }));
 
+/**
+ * @openapi
+ * /api/campaigns/{id}:
+ *   patch:
+ *     tags: [Campaigns]
+ *     summary: Update an active campaign
+ *     description: Updates one or more of title, description, deadline, escrow contract ID, and milestones contract ID. JSON bodies are limited to 10 KB.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             minProperties: 1
+ *             additionalProperties: false
+ *             properties:
+ *               title:
+ *                 type: string
+ *                 maxLength: 100
+ *               description:
+ *                 type: string
+ *                 maxLength: 1000
+ *               deadline:
+ *                 type: string
+ *                 description: ISO 8601 date or date-time; must not be in the past
+ *                 nullable: true
+ *               escrow_contract_id:
+ *                 type: string
+ *                 maxLength: 56
+ *                 nullable: true
+ *               milestones_contract_id:
+ *                 type: string
+ *                 maxLength: 56
+ *                 nullable: true
+ *     responses:
+ *       200:
+ *         description: Updated campaign
+ *       400:
+ *         description: Invalid campaign ID or update body
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Caller cannot edit this campaign
+ *       404:
+ *         description: Campaign not found
+ *       422:
+ *         description: Campaign state does not allow updates
+ */
 // PATCH /campaigns/:id - Update campaign (title, description, deadline)
-router.patch('/:id', campaignBodyParser, requireAuth, requireCampaignMember('owner', 'manager'), asyncHandler(async (req, res) => {
+router.patch(
+  '/:id',
+  campaignBodyParser,
+  requireAuth,
+  updateCampaignValidation,
+  validateRequest,
+  requireCampaignMember('owner', 'manager'),
+  asyncHandler(async (req, res) => {
   const campaignId = req.params.id;
   const { title, description, deadline, escrow_contract_id, milestones_contract_id } = req.body;
 
@@ -1201,7 +1265,8 @@ router.patch('/:id', campaignBodyParser, requireAuth, requireCampaignMember('own
   }
 
   res.json(updatedRows[0]);
-}));
+  })
+);
 
 router.post(
   '/:id/cover-image',

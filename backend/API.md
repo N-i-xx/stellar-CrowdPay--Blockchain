@@ -266,6 +266,12 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 | `PATCH` | `/api/admin/users/:id/demote` | Super admin | |
 | `GET` | `/api/admin/audit-log` | Admin | `limit` max 100; pass `pagination.next_before_id` as `before_id` for the next page |
 | `GET` | `/api/admin/milestones` | Admin | |
+| `GET` | `/api/admin/security/lockouts` | Admin | Active login lockouts |
+| `GET` | `/api/admin/security/auth-events` | Admin | Login audit trail; supports event type, email, limit, and cursor filters |
+| `POST` | `/api/admin/security/lockouts/unlock` | Admin | Body `{ email, note? }` |
+| `GET` | `/api/admin/security/api-keys/:id/usage` | Admin | API-key usage audit; supports outcome and cursor filters |
+| `GET` | `/api/admin/refund-queue` | Admin | Pending refunds with SLA tracking |
+| `GET` | `/api/admin/disputes` | Admin | Paginated dispute list |
 
 ### Developer: API keys and webhooks
 
@@ -273,7 +279,9 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/api-keys` | User | |
 | `POST` | `/api/api-keys` | User | Raw key is returned once |
+| `POST` | `/api/api-keys/:id/rotate` | User | Rotate a key; the replacement secret is returned once |
 | `DELETE` | `/api/api-keys/:id` | User | |
+| `GET` | `/api/api-keys/:id/usage` | User | Usage audit for the authenticated user's key |
 | `GET` | `/api/webhooks` | User | |
 | `POST` | `/api/webhooks` | User | |
 | `DELETE` | `/api/webhooks/:id` | User | |
@@ -287,6 +295,8 @@ Deprecated aliases still respond but will be removed; new integrations must use 
 |---|---|---|---|
 | `GET` | `/api/notifications` | User | |
 | `PATCH` | `/api/notifications/read-all` | User | |
+| `GET` | `/api/notifications/preferences` | User | |
+| `PUT` | `/api/notifications/preferences` | User | Replace notification preferences |
 | `PATCH` | `/api/notifications/:id/read` | User | |
 
 ### Platform
