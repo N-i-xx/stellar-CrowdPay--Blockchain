@@ -414,16 +414,17 @@ function startCampaignStatusCron() {
   logger.info('Campaign status cron scheduled (hourly)');
 }
 
-// #388: drop expired and abandoned Idempotency-Key rows hourly.
+// #388 / #566: hourly purge of expired refresh and password-reset tokens and
+// expired or abandoned Idempotency-Key rows (services/tokenCleanup.js).
 function startIdempotencyPurge() {
   if (process.env.ENABLE_IDEMPOTENCY_PURGE === 'false') return;
-  const { purgeExpiredIdempotencyKeys } = require('./middleware/idempotency');
+  const { runTokenCleanup } = require('./services/tokenCleanup');
   const timer = setInterval(() => {
-    purgeExpiredIdempotencyKeys()
+    runTokenCleanup(logger)
       .then((removed) => {
-        if (removed) logger.info('Purged expired idempotency keys', { removed });
+        if (Object.values(removed).some((n) => n)) logger.info('Purged expired tokens and keys', removed);
       })
-      .catch((err) => logger.error('Idempotency key purge failed', { error: err.message }));
+      .catch((err) => logger.error('Token cleanup failed', { error: err.message }));
   }, 60 * 60 * 1000);
   if (typeof timer.unref === 'function') timer.unref();
 }

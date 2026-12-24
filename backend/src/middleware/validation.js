@@ -427,6 +427,7 @@ function validateRequestAsError(req, res, next) {
 module.exports = {
   VALID_CAMPAIGN_STATUSES,
   VALID_ORDER_BY,
+  VALID_CATEGORIES,
   registerValidation,
   updateUserValidation,
   loginValidation,
