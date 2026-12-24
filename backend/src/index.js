@@ -326,21 +326,21 @@ if (isApiDocsEnabled()) {
 // mounted before the route handlers so oversized payloads consistently 413.
 const textBody = jsonBody({ limit: '10kb' });
 
-app.use('/api/auth', registerUuidParamValidation(require('./routes/auth')));
-app.use('/api/users', registerUuidParamValidation(require('./routes/users')));
-app.use('/api/campaigns', textBody, registerUuidParamValidation(require('./routes/campaignUpdates')));
-app.use('/api/campaigns', registerUuidParamValidation(require('./routes/campaigns')));
-app.use('/api/anchor', registerUuidParamValidation(require('./routes/anchor')));
-app.use('/api/contributions', registerUuidParamValidation(require('./routes/contributions')));
-app.use('/api/withdrawals', registerUuidParamValidation(require('./routes/withdrawals')));
-app.use('/api/stellar/transactions', registerUuidParamValidation(require('./routes/stellarTransactions')));
-app.use('/api/admin', textBody, registerUuidParamValidation(require('./routes/admin')));
-app.use('/api/api-keys', registerUuidParamValidation(require('./routes/apiKeys')));
-app.use('/api/webhooks', textBody, registerUuidParamValidation(require('./routes/webhooks')));
-app.use('/api/milestones', registerUuidParamValidation(require('./routes/milestones')));
-app.use('/api', registerUuidParamValidation(require('./routes/disputes')));
-app.use('/api/notifications', registerUuidParamValidation(require('./routes/notifications')));
-app.use('/api', registerUuidParamValidation(require('./routes/seo')));
+app.use('/api/auth', require('./routes/auth'));
+app.use('/api/users', require('./routes/users'));
+app.use('/api/campaigns', textBody, require('./routes/campaignUpdates'));
+app.use('/api/campaigns', require('./routes/campaigns'));
+app.use('/api/anchor', require('./routes/anchor'));
+app.use('/api/contributions', require('./routes/contributions'));
+app.use('/api/withdrawals', require('./routes/withdrawals'));
+app.use('/api/stellar/transactions', require('./routes/stellarTransactions'));
+app.use('/api/admin', textBody, require('./routes/admin'));
+app.use('/api/api-keys', require('./routes/apiKeys'));
+app.use('/api/webhooks', textBody, require('./routes/webhooks'));
+app.use('/api/milestones', require('./routes/milestones'));
+app.use('/api', require('./routes/disputes'));
+app.use('/api/notifications', require('./routes/notifications'));
+app.use('/api/seo', require('./routes/seo'));
 
 app.get('/health', async (_, res) => {
   try {

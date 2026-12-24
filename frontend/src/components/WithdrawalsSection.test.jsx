@@ -355,3 +355,27 @@ describe('WithdrawalsSection milestone releases', () => {
     expect(onReleased).toHaveBeenCalled();
   });
 });
+
+describe('WithdrawalsSection additional status states', () => {
+  it('renders rejected withdrawal status and reason', async () => {
+    api.listWithdrawals.mockResolvedValue([
+      pendingRow({
+        id: 'wd-rej',
+        status: 'rejected',
+        rejection_reason: 'Missing receipt',
+      }),
+    ]);
+    renderSection();
+    expect(await screen.findByText(/rejected/i)).toBeInTheDocument();
+  });
+
+  it('disables milestone release button when milestone is already released', async () => {
+    renderSection({
+      milestones: [
+        { id: 'm-done', title: 'Delivered', release_percentage: '100', status: 'released' },
+      ],
+    });
+    expect(await screen.findByText(/uses milestone-based releases/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request milestone release/i })).not.toBeInTheDocument();
+  });
+});

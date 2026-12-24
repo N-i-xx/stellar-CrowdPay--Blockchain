@@ -417,3 +417,40 @@ erDiagram
         TIMESTAMPTZ updated_at
     }
 ```
+
+## Amount invariants (#564)
+
+Migration `20261222120000_campaign_amount_invariants.sql` enforces these
+rules in the database:
+
+| Constraint | Rule |
+|---|---|
+| `campaigns_target_amount_positive_chk` | `target_amount > 0` |
+| `campaigns_raised_amount_nonnegative_chk` | `raised_amount >= 0` |
+| `campaigns_contribution_limits_positive_chk` | `min_contribution`, `max_contribution` and `max_per_user` are each NULL or `> 0` |
+| `campaigns_min_le_max_contribution_chk` | `min_contribution <= max_contribution` when both are set |
+| `campaigns_min_contribution_le_per_user_chk` | `min_contribution <= max_per_user` when both are set |
+| `contributions_amount_positive_chk` | `contributions.amount > 0` |
+
+The constraints are added `NOT VALID`, so the migration cannot fail on
+historical data. New writes are checked immediately. To validate existing
+rows:
+
+1. Find violators. For example:
+
+   ```sql
+   SELECT id FROM campaigns
+   WHERE target_amount <= 0
+      OR raised_amount < 0
+      OR min_contribution > max_contribution;
+   ```
+
+2. Fix or archive those rows.
+3. Run `ALTER TABLE campaigns VALIDATE CONSTRAINT <name>;` for each
+   constraint. `VALIDATE` takes only a `SHARE UPDATE EXCLUSIVE` lock, so
+   writes continue while it runs.
+
+The API's own checks (`middleware/validation.js`) are stricter: for example,
+they require `max_contribution > min_contribution`. The database rules are
+the floor that every writer must respect, including scripts and the admin
+tools.
